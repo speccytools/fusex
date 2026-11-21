@@ -39,6 +39,8 @@ typedef int (*httpc_callback)(void *param, unsigned char *buf, size_t length, si
 struct httpc_options;
 typedef struct httpc_options httpc_options_t;
 
+struct http_cookie_jar;
+
 struct httpc_options { /* Note that get/put/etcetera functions can *write* to this structure */
 	allocator_fn allocator;
 
@@ -80,6 +82,7 @@ struct httpc_options { /* Note that get/put/etcetera functions can *write* to th
 	char **argv;      /* custom headers; appended to the HTTP request */
 
 	void *context;    /* For your use, feel free to fill with good thoughts and positive affirmations */
+	struct http_cookie_jar *cookies; /* Optional borrowed mount-owned registry. */
 	int response;     /* HTTP response code; set after the header is retrieved. */
 };
 
@@ -116,6 +119,15 @@ HTTPC_API int httpc_put(httpc_options_t *a, const char *url, httpc_callback fn, 
  * and callback state valid across enabled NON_BLOCKING/REUSE operations.
  */
 HTTPC_API int httpc_post(httpc_options_t *a, const char *url, httpc_callback fn, void *param); /* fn should return size, 0 on stop, -1 on failure */
+/**
+ * Perform one blocking POST with separate upload snd(snd_param) and download
+ * rcv(rcv_param) callbacks. Buffers are borrowed during each callback. a/url
+ * must be non-NULL; a->state must be empty and NON_BLOCKING/REUSE disabled.
+ * No redirects or automatic retries: caller owns idempotency. Return transport/
+ * parser result, with HTTP status (including 4xx/5xx) separately in a->response.
+ */
+HTTPC_API int httpc_post_exchange(httpc_options_t *a, const char *url,
+    httpc_callback snd, void *snd_param, httpc_callback rcv, void *rcv_param);
 /**
  * Blocking GET into caller-owned buffer of initial *length capacity. On
  * HTTPC_OK set *length to bytes stored; otherwise it is zero. No implicit NUL

@@ -453,6 +453,8 @@
 		25C447B674F4B4B63CE08F9D /* lwip/src/core/ipv4/ip4.c in Sources */ = {isa = PBXBuildFile; fileRef = E867FC7A4000F0543707890B /* lwip/src/core/ipv4/ip4.c */; settings = {COMPILER_FLAGS = "-std=gnu11"; }; };
 		6C24774FB239DFA10728C966 /* lwip/src/core/ipv4/ip4_addr.c in Sources */ = {isa = PBXBuildFile; fileRef = 7BE723E9D0E2369812BF04E1 /* lwip/src/core/ipv4/ip4_addr.c */; settings = {COMPILER_FLAGS = "-std=gnu11"; }; };
 		FE1B00130001000000000006 /* fuse.1 in Copy man page */ = {isa = PBXBuildFile; fileRef = FE1B00130001000000000007 /* ../man/fuse.1 */; };
+		A117C0012026111500000004 /* zip.c in Sources */ = {isa = PBXBuildFile; fileRef = A117C0012026111500000005 /* zip.c */; };
+		A117C0012026111500000001 /* image.c in Sources */ = {isa = PBXBuildFile; fileRef = A117C0012026111500000002 /* image.c */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -1193,6 +1195,9 @@
 		E867FC7A4000F0543707890B /* lwip/src/core/ipv4/ip4.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "../3rdparty/lwip/src/core/ipv4/ip4.c"; sourceTree = SOURCE_ROOT; };
 		7BE723E9D0E2369812BF04E1 /* lwip/src/core/ipv4/ip4_addr.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "../3rdparty/lwip/src/core/ipv4/ip4_addr.c"; sourceTree = SOURCE_ROOT; };
 		FE1B00130001000000000007 /* ../man/fuse.1 */ = {isa = PBXFileReference; lastKnownFileType = text.man; path = ../man/fuse.1; sourceTree = SOURCE_ROOT; };
+		A117C0012026111500000005 /* zip.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = zip.c; sourceTree = "<group>"; };
+		A117C0012026111500000002 /* image.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = image.c; sourceTree = "<group>"; };
+		A117C0012026111500000003 /* binary_io.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = binary_io.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -2185,6 +2190,9 @@
 				FE9443B82F881C540059A578 /* engine_fs.h */,
 				FE9443B92F881C540059A578 /* engine_fs.c */,
 				FE9443FB2F881C540059A578 /* cp.c */,
+				A117C0012026111500000002 /* image.c */,
+				A117C0012026111500000005 /* zip.c */,
+				A117C0012026111500000003 /* binary_io.h */,
 				FE9443BA2F881C540059A578 /* json.c */,
 				FE9443E52F881C540059A578 /* engine_utf8.h */,
 				FE9443E62F881C540059A578 /* engine_utf8.c */,
@@ -2730,6 +2738,8 @@
 				FE9443BE2F881C540059A578 /* engine_fs.c in Sources */,
 				FE9A0101301F000000000011 /* controller_job.c in Sources */,
 				FE9443FA2F881C540059A578 /* cp.c in Sources */,
+				A117C0012026111500000001 /* image.c in Sources */,
+				A117C0012026111500000004 /* zip.c in Sources */,
 				FE9443BF2F881C540059A578 /* json.c in Sources */,
 				FE9443E82F881C540059A578 /* engine_utf8.c in Sources */,
 				FE9443E92F881C540059A578 /* xpath.c in Sources */,

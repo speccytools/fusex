@@ -85,6 +85,11 @@ libfuse_la_SOURCES += \
                 peripherals/nic/controller_job.c \
                 peripherals/nic/controller_job.h \
                 peripherals/nic/spectranext_controller_layout.h \
+                peripherals/nic/engines/image.c \
+                peripherals/nic/engines/zip.c \
+                peripherals/nic/engines/binary_io.h \
+                peripherals/nic/engines/vendor/stb_image.h \
+                peripherals/nic/engines/vendor/README.txt \
                 peripherals/nic/engines/cp.c \
                 peripherals/nic/engines/engine_utf8.c \
                 peripherals/nic/engines/json.c \
@@ -138,6 +143,7 @@ libfuse_la_SOURCES += \
 endif
 
 noinst_HEADERS += \
+                  peripherals/http/http_cookie.h \
                   peripherals/nic/match.h \
                   peripherals/nic/match_compat.h \
                   peripherals/nic/match_layout.h \

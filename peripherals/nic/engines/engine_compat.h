@@ -47,3 +47,16 @@ static inline uint8_t *engine_cp_input_buffer(void)
 
 static inline void engine_json_allocators_begin(void) {}
 static inline void engine_json_allocators_end(void) {}
+
+static inline void *engine_binary_alloc(size_t n) { return malloc(n); }
+static inline void *engine_binary_realloc(void *p, size_t n) { return realloc(p,n); }
+static inline void engine_binary_free(void *p) { free(p); }
+
+#include <zlib.h>
+static inline int engine_binary_inflate(void *dst,size_t size,const void *src,size_t packed) {
+    z_stream stream={0};stream.next_in=(Bytef *)src;stream.avail_in=packed;
+    stream.next_out=dst;stream.avail_out=size?size:1;
+    if(inflateInit2(&stream,-MAX_WBITS)!=Z_OK)return 0;
+    int ok=inflate(&stream,Z_FINISH)==Z_STREAM_END && stream.total_out==size;
+    inflateEnd(&stream);return ok;
+}

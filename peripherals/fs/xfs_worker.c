@@ -3,6 +3,7 @@
 #include "xfs.h"
 #include "xfs_engines.h"
 #include "xfs_worker.h"
+#include "peripherals/nic/controller_job.h"
 
 #include <string.h>
 #include <stdlib.h>
@@ -62,12 +63,37 @@ void xfs_init()
     XFS_DEBUG("xfs: initialized with base path: %s\n", xfs_base_path ? xfs_base_path : "(null)");
 }
 
+static struct xfs_registers_t pending_request;
+static bool request_pending;
+
+static void execute_request(void *request)
+{
+    xfs_handle_command(request);
+}
+
+static void collect_request(void)
+{
+    if (!request_pending || !controller_job_poll(CONTROLLER_JOB_XFS)) return;
+    /* Only publish controller-owned output. ROM scratch/module space and the
+     * saved page register belong to the Z80 even while a request is pending. */
+    xfs_registers.result = pending_request.result;
+    xfs_registers.file_handle = pending_request.file_handle;
+    memcpy((void *)&xfs_registers.arguments, &pending_request.arguments,
+           sizeof(pending_request.arguments));
+    memcpy((void *)xfs_registers.workspace, pending_request.workspace,
+           sizeof(pending_request.workspace));
+    xfs_registers.status = pending_request.status;
+    request_pending = false;
+}
+
 void xfs_reset(void)
 {
     XFS_DEBUG("xfs: reset - cleaning up all mounts and handles\n");
     
     // Call xfs_free() from xfs.c to clean up all resources
     xfs_free();
+    controller_job_poll(CONTROLLER_JOB_XFS);
+    request_pending = false;
     xfs_registers.command = 0;
     xfs_registers.result = 0;
     xfs_registers.status = XFS_STATUS_IDLE;
@@ -77,6 +103,7 @@ void xfs_reset(void)
 
 libspectrum_byte xfs_read( memory_page *page GCC_UNUSED, libspectrum_word address )
 {
+    collect_request();
     libspectrum_word offset = address & 0xfff;  // XFS is single page (0x49)
     uint8_t *registers = (uint8_t*)&xfs_registers;
     return registers[offset];
@@ -84,13 +111,26 @@ libspectrum_byte xfs_read( memory_page *page GCC_UNUSED, libspectrum_word addres
 
 void xfs_write( memory_page *page GCC_UNUSED, libspectrum_word address, libspectrum_byte b )
 {
+    collect_request();
     libspectrum_word offset = address & 0xfff;
     uint8_t *registers = (uint8_t*)&xfs_registers;
+    /* The in-flight request owns arguments and transfer data, but the ROM
+     * must still be allowed to use its page/scratch/module storage. */
+    if (request_pending && (offset < 5 || offset == 6 ||
+        (offset >= 8 && offset < 0x208) || (offset >= 0x300 && offset < 0x700))) return;
     registers[offset] = b;
     
-    if (offset == 0)
+    if (offset == 0 && b)
     {
-        // Command register written - process command via dispatcher
-        xfs_handle_command(&xfs_registers);
+        memcpy(&pending_request, (const void *)&xfs_registers, sizeof(pending_request));
+        xfs_registers.command = 0;
+        xfs_registers.result = 0;
+        xfs_registers.status = XFS_STATUS_BUSY;
+        request_pending = true;
+        if (controller_job_start(CONTROLLER_JOB_XFS, execute_request, &pending_request)) {
+            request_pending = false;
+            xfs_registers.result = XFS_ERR_INVAL;
+            xfs_registers.status = XFS_STATUS_ERROR;
+        }
     }
 }

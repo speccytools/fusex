@@ -17,6 +17,7 @@
 
 #ifndef WIN32
 #include <sys/select.h>
+#include <sys/socket.h>
 #endif
 
 #include "mbedtls_config.h"
@@ -66,7 +67,11 @@ tls_bio_write( void *ctx, const unsigned char *buf, size_t len )
   if( len > INT_MAX )
     len = INT_MAX;
 
+#ifdef MSG_NOSIGNAL
+  ret = send( fd, (const char*)buf, len, MSG_NOSIGNAL );
+#else
   ret = send( fd, (const char*)buf, len, 0 );
+#endif
   
   if( ret < 0 ) {
     if( compat_socket_get_error() == COMPAT_EWOULDBLOCK ||
@@ -103,6 +108,11 @@ tls_rng( void *ctx, unsigned char *buf, size_t len )
 tls_socket_t*
 tls_socket_alloc( compat_socket_t fd, const char *hostname )
 {
+#ifdef SO_NOSIGPIPE
+  int no_sigpipe = 1;
+  if( setsockopt( fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof no_sigpipe ) < 0 )
+    return NULL;
+#endif
   int ret;
   tls_socket_t *tls;
 

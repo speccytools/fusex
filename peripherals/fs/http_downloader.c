@@ -1,6 +1,7 @@
 #include "config.h"
 
 #include "http_downloader.h"
+#include "../http/http_cookie.h"
 #include "xfs.h"
 
 #include <errno.h>
@@ -21,6 +22,7 @@ struct http_download {
     pthread_mutex_t lock;
     pthread_cond_t changed;
     char *url;
+    struct http_cookie_jar *cookies;
     uint8_t *ring;
     size_t head, tail, used;
     bool ready, finished, cancelled, orphaned, retain, body_seen;
@@ -40,6 +42,7 @@ static void destroy_download(http_download_t *h)
 {
     pthread_cond_destroy(&h->changed);
     pthread_mutex_destroy(&h->lock);
+    http_cookie_release(h->cookies);
     libspectrum_free(h->url);
     libspectrum_free(h->ring);
     libspectrum_free(h);
@@ -155,6 +158,7 @@ static void *download_worker(void *unused)
         int rc = HTTPC_ERROR;
         if (!cancelled) {
             sck_http_options_init(&h->options);
+            h->options.cookies = h->cookies;
             h->options.context = h;
             h->options.open = download_socket_open;
             h->options.close = download_socket_close;
@@ -169,14 +173,15 @@ static void *download_worker(void *unused)
         pthread_mutex_lock(&h->lock);
         h->response = h->options.response;
         if (!h->cancelled && (rc != HTTPC_OK || h->response < 200 || h->response >= 300))
-            h->result = h->response == 404 ? HTTP_DOWNLOAD_NOENT : HTTP_DOWNLOAD_IO;
+            h->result = h->response == 404 ? HTTP_DOWNLOAD_NOENT :
+                h->response >= 400 && h->response <= 599 ? -h->response : HTTP_DOWNLOAD_IO;
         if (!h->result && h->cancelled) h->result = HTTP_DOWNLOAD_IO;
         if (!h->result && h->retain && h->used != h->content_size)
             h->result = HTTP_DOWNLOAD_IO;
         if (!h->result && !h->body_seen) h->retain = true;
         h->ready = true;
-        XFS_DEBUG("http_dl: GET '%s' complete result=%d mode=%s retained=%lu\n",
-                  h->url, h->result, h->retain ? "retained" : "streaming",
+        XFS_DEBUG("http_dl: GET '%s' complete response=%d result=%d mode=%s retained=%lu\n",
+                  h->url, h->response, h->result, h->retain ? "retained" : "streaming",
                   (unsigned long)(h->retain ? h->used : 0));
         h->finished = true;
         const bool orphaned = h->orphaned;
@@ -187,7 +192,7 @@ static void *download_worker(void *unused)
     return NULL;
 }
 
-http_download_t *http_downloader_open(const char *url, int *error)
+http_download_t *http_downloader_open(const char *url, int *error, struct http_cookie_jar *cookies)
 {
     if (error) *error = HTTP_DOWNLOAD_IO;
     if (!url) return NULL;
@@ -203,6 +208,7 @@ http_download_t *http_downloader_open(const char *url, int *error)
         if (error) *error = HTTP_DOWNLOAD_NOMEM;
         return NULL;
     }
+    h->cookies=cookies;http_cookie_retain(cookies);
     strcpy(h->url, url);
     pthread_mutex_init(&h->lock, NULL);
     pthread_cond_init(&h->changed, NULL);

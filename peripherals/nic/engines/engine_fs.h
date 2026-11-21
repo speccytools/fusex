@@ -3,6 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* ENGINECALL has a signed-byte result: HTTP 429 is represented by -8. */
+#define ENGINE_FS_RATE_LIMIT (-8)
+
 struct xfs_handle_t;
 struct xfs_engine_mount_t;
 
@@ -33,6 +36,6 @@ int engine_fs_write_le_string(struct xfs_engine_mount_t *mnt, struct xfs_handle_
  * Read an entire file and NUL-terminate. On success sets *out and *out_len.
  * Reads sequentially into the platform's shared 256 KB engine buffer.
  * *out points to that buffer.
- * Returns -1 on error.
+ * Returns ENGINE_FS_RATE_LIMIT for HTTP 429, otherwise -1 on error.
  */
 int engine_fs_read_entire(struct xfs_engine_mount_t *mnt, struct xfs_handle_t *h, uint8_t **out, size_t *out_len);

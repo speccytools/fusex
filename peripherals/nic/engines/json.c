@@ -131,18 +131,18 @@ int engine_json_call(const char *input_file, const char *output_file, int argc, 
 
     SNX_CTRL_DEBUG("snx: using mount %d\n", mount_index);
 
-    if (engine_fs_open_read(mount_index, path_in, &in_h, &in_mnt) != 0)
+    if ((rc = engine_fs_open_read(mount_index, path_in, &in_h, &in_mnt)) != 0)
     {
         SNX_CTRL_DEBUG("snx: json: open read failed mount=%d path='%s'\n", mount_index, path_in);
-        return JSON_ENGINE_ERR_OPEN;
+        return rc == ENGINE_FS_RATE_LIMIT ? rc : JSON_ENGINE_ERR_OPEN;
     }
 
     SNX_CTRL_DEBUG("snx: open ok, reading..\n");
 
-    if (engine_fs_read_entire(in_mnt, &in_h, &buf, &raw_len) != 0)
+    if ((rc = engine_fs_read_entire(in_mnt, &in_h, &buf, &raw_len)) != 0)
     {
         SNX_CTRL_DEBUG("snx: json: read failed path='%s'\n", path_in);
-        rc = JSON_ENGINE_ERR_OPEN;
+        rc = rc == ENGINE_FS_RATE_LIMIT ? rc : JSON_ENGINE_ERR_OPEN;
         goto cleanup;
     }
 

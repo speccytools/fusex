@@ -72,17 +72,17 @@ bool controller_job_poll(unsigned channel)
     return completed;
 }
 
-static bool any_running(void)
+static bool any_running(unsigned excluded)
 {
     for (unsigned channel=0;channel<CONTROLLER_JOB_COUNT;channel++)
-        if (jobs[channel].running) return true;
+        if (channel != excluded && jobs[channel].running) return true;
     return false;
 }
 
-void controller_job_cancel_and_wait(void)
+void controller_job_cancel_and_wait_except(unsigned excluded)
 {
     pthread_mutex_lock(&lock);
-    while (any_running()) {
+    while (any_running(excluded)) {
         pthread_mutex_unlock(&lock);
         http_downloader_cancel_all();
         pthread_mutex_lock(&lock);
@@ -90,10 +90,15 @@ void controller_job_cancel_and_wait(void)
         clock_gettime(CLOCK_REALTIME, &until);
         until.tv_nsec += 10000000;
         if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
-        if (any_running())
+        if (any_running(excluded))
             pthread_cond_timedwait(&changed, &lock, &until);
     }
     pthread_mutex_unlock(&lock);
+}
+
+void controller_job_cancel_and_wait(void)
+{
+    controller_job_cancel_and_wait_except(CONTROLLER_JOB_COUNT);
 }
 
 void controller_job_shutdown(void)

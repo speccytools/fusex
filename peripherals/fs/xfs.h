@@ -72,6 +72,8 @@ enum xfs_whence_flags {
 #define XFS_CMD_UNMOUNT (17)
 #define XFS_CMD_MOUNT_INFO (18)
 #define XFS_CMD_CHMOD (19)
+#define XFS_CMD_SIZE (20)
+#define XFS_CMD_FREE (21)
 
 #define XFS_CHMOD_COMMIT_FLASH (0x8000)
 /* Ten-byte READDIR tail: marker, type, size LE32, mtime LE32.
@@ -238,11 +240,15 @@ struct xfs_args_mount_t
     char password[64];
 };
 
+/* Wire-only flag: append path_tail after the first 128 path bytes.
+ * Legacy path/flags/mode offsets are unchanged; maximum path is 507 bytes. */
+#define XFS_OPEN_LONG_PATH 0x8000u
 struct xfs_args_open_t
 {
     char path[128];
     uint16_t flags;  // POSIX flags (O_RDONLY, O_WRONLY, O_RDWR, etc.)
     uint16_t mode;   // POSIX mode (file permissions)
+    char path_tail[380];
 };
 
 struct xfs_args_read_t

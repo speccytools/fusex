@@ -92,6 +92,17 @@ static int sck_http_open_internal(httpc_options_t *os, void **socket_out, void *
         return HTTPC_ERROR;
     }
 
+    /* A cancelled download can still write TLS close_notify. macOS otherwise
+     * terminates the desktop process with SIGPIPE instead of returning EPIPE. */
+#ifdef SO_NOSIGPIPE
+    int no_sigpipe = 1;
+    if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof no_sigpipe) < 0) {
+        compat_socket_close(fd);
+        freeaddrinfo(result);
+        return HTTPC_ERROR;
+    }
+#endif
+
     /* Streaming file handles must release their worker after a silent peer. */
     if (os->context)
     {
@@ -283,7 +294,11 @@ int sck_http_write(httpc_options_t *os, void *socket, const unsigned char *buf, 
     else
     {
         // Plain TCP write
+#ifdef MSG_NOSIGNAL
+        ret = send(sock->fd, buf, *length, MSG_NOSIGNAL);
+#else
         ret = send(sock->fd, buf, *length, 0);
+#endif
         if (ret < 0)
         {
             if (compat_socket_get_error() == COMPAT_EWOULDBLOCK ||

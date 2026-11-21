@@ -52,16 +52,18 @@ int engine_cp_call(const char *input_file, const char *output_file, int argc, ch
     }
     if (engine_fs_ram_source_aliases_destination(source_index, source_path, output_file))
         return -3;
-    if (engine_fs_open_read(source_index, source_path, &source, &source_mount))
+    int opened = engine_fs_open_read(source_index, source_path, &source, &source_mount);
+    if (opened)
     {
         ENGINE_CP_LOG("snx: cp source open failed: %s\n", input_file);
-        return -2;
+        return opened == ENGINE_FS_RATE_LIMIT ? opened : -2;
     }
     while (offset)
     {
         const uint32_t requested = offset < CP_BUFFER_SIZE ? offset : CP_BUFFER_SIZE;
         const int32_t count = source_mount->engine->read(source_mount, &source, buffer, requested);
         if (count <= 0) {
+            if(count == -429)result = ENGINE_FS_RATE_LIMIT;
             ENGINE_CP_LOG("snx: cp skip failed: %s rc=%ld remaining=%lu\n",
                           input_file, (long)count, (unsigned long)offset);
             goto done;
@@ -86,6 +88,7 @@ int engine_cp_call(const char *input_file, const char *output_file, int argc, ch
         const int32_t count = source_mount->engine->read(source_mount, &source, buffer, requested);
         if (count < 0)
         {
+            if(count == -429)result = ENGINE_FS_RATE_LIMIT;
             ENGINE_CP_LOG("snx: cp source read failed: %s rc=%ld copied=%lu\n",
                           input_file, (long)count, (unsigned long)copied);
             break;

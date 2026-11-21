@@ -7,6 +7,7 @@
 #define HTTPC_VERSION "0.0.0" /* defined by build system */
 #endif
 #include "httpc.h"
+#include "http_cookie.h"
 #define LOCALELY_API static inline
 #define LOCALELY_EXTERN LOCALELY_API
 #define LOCALELY_IMPLEMENTATION
@@ -659,6 +660,14 @@ static int httpc_request_send_header(httpc_t *h, httpc_buffer_t *b0, int op) {
 			goto fail;
 	}
 
+	/* Resolve cookies against the current redirect target, never the initial URL. */
+	char *cookie = http_cookie_request(h->os->cookies, h->domain, h->path, h->use_ssl);
+	if (cookie) {
+		int added = httpc_buffer_add_string(h, b0, cookie);
+		http_cookie_free(cookie);
+		if (added < 0 || httpc_buffer_add_string(h, b0, "\r\n") < 0) goto fail;
+	}
+
 	/* N.B. We could split up the writes by instead calling 'httpc_network_write' instead 
 	 * of 'httpc_buffer_add_string' if we wanted. It has some advantages. */
 	assert(b0->used > 0u);
@@ -922,7 +931,7 @@ static int httpc_parse_response_header_start_line(httpc_t *h, char *line, const 
 	ok[length - 1u] = '\0';
 
 	/* For handling redirections: <https://developer.mozilla.org/en-US/docs/Web/HTTP/Redirections> */
-	if (os->response < 200 || os->response > 399)
+	if (os->response < 200 || os->response > 599)
 		return error(h, "invalid response number: %u", os->response);
 	if (os->response >= 200 && os->response <= 299) {
 		if (HTTPC_ALLOW_ANY_RESPONSE_STRING)
@@ -984,12 +993,16 @@ static int httpc_parse_response_header(httpc_t *h, httpc_buffer_t *b0) {
 			return error(h, "invalid header: %s", b0->buffer);
 		if (length == 0)
 			break;
+		http_cookie_receive(os->cookies, h->domain, h->path, h->use_ssl, (const char*)b0->buffer);
 		if (httpc_parse_response_field(h, (char*)b0->buffer, b0->allocated) < 0)
 			return error(h, "error parsing response line");
 		if ((hlen + length) < hlen)
 			return fatal(h, "overflow in length");
 	}
 
+	/* Error responses can establish a session too. Parse all headers before
+	 * reporting failure to the existing status/backoff state machine. */
+	if (os->response >= 400) return error(h, "HTTP error: %d", os->response);
 	return info(h, "header done");
 }
 
@@ -1019,6 +1032,8 @@ static int httpc_parse_response_body_identity(httpc_t *h, httpc_buffer_t *b0) {
 	if (httpc_is_dead(h))
 		return HTTPC_ERROR;
 
+	if (h->length_set && h->position == h->length)
+		return HTTPC_OK; /* No body: do not wait for a TLS close notification. */
 	b0->used = 0;
 	for (;;) {
 		size_t length = b0->allocated;
@@ -1278,6 +1293,8 @@ next_state:
 			}
 		} else if (y == HTTPC_YIELD) {
 			next = SM_RCVH;
+		} else if (os->response == 204 || os->response == 304) {
+			next = SM_DONE;
 		} else if (h->redirect) {
 			next = SM_REDR;
 		} else if (op == HTTPC_GET && h->max && h->position) {
@@ -1298,7 +1315,7 @@ next_state:
 	}
 	case SM_RCVB:
 		next = SM_DONE;
-		if (op == HTTPC_GET) {
+		if (op == HTTPC_GET || op == HTTPC_PUT || op == HTTPC_POST || op == HTTPC_DELETE) {
 			const httpc_length_t pos = h->position;
 			h->progress = 0;
 			const int r = httpc_parse_response_body(h);
@@ -1481,6 +1498,25 @@ int httpc_post(httpc_options_t *a, const char *url, httpc_callback fn, void *par
 	assert(a);
 	assert(url);
 	return httpc_operation(a, url, HTTPC_POST, NULL, NULL, fn, param);
+}
+
+static int httpc_post_abort_retry(httpc_options_t *a) {
+	(void)a;
+	return 1;
+}
+
+int httpc_post_exchange(httpc_options_t *a, const char *url,
+    httpc_callback snd, void *snd_param, httpc_callback rcv, void *rcv_param) {
+	if (!a || !url || a->state || (a->flags & (HTTPC_OPT_NON_BLOCKING | HTTPC_OPT_REUSE)))
+		return HTTPC_ERROR;
+	/* The existing backoff state checks should_abort before retrying. */
+	httpc_options_t options = *a;
+	options.should_abort = httpc_post_abort_retry;
+	httpc_t h = { .os = &options, .snd = snd, .snd_param = snd_param,
+	    .rcv = rcv, .rcv_param = rcv_param, .redirects_max = UINT_MAX };
+	const int result = httpc_state_machine(&h, url, HTTPC_POST);
+	a->response = options.response;
+	return result;
 }
 
 int httpc_head(httpc_options_t *a, const char *url) {

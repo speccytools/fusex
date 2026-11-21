@@ -366,7 +366,7 @@ void xfs_handle_umount(volatile struct xfs_registers_t* registers)
         return;
     }
 
-    controller_job_cancel_and_wait();
+    controller_job_cancel_and_wait_except(CONTROLLER_JOB_XFS);
     const struct xfs_engine_t* const eng = xfs_mounted_engines[mount_point].engine;
     if (eng->unmount)
         eng->unmount(eng, &xfs_mounted_engines[mount_point]);
@@ -423,8 +423,18 @@ void xfs_handle_mount_info(volatile struct xfs_registers_t* registers)
 
 void xfs_handle_open(volatile struct xfs_registers_t* registers)
 {
+    char long_path[508];
+    const uint16_t wire_flags = registers->arguments.open.flags;
+    const uint16_t flags = wire_flags & ~XFS_OPEN_LONG_PATH;
     const char* path = (const char*)registers->arguments.open.path;
-    const uint16_t flags = registers->arguments.open.flags;
+    if(wire_flags & XFS_OPEN_LONG_PATH) {
+        memcpy(long_path,(const void*)registers->arguments.open.path,128);
+        memcpy(long_path+128,(const void*)registers->arguments.open.path_tail,380);
+        path=long_path;
+    }
+    if(!memchr(path,0,(wire_flags & XFS_OPEN_LONG_PATH)?sizeof long_path:128)) {
+        registers->result=XFS_ERR_NAMETOOLONG;registers->status=XFS_STATUS_ERROR;return;
+    }
     const uint16_t mode = registers->arguments.open.mode;
     const uint8_t mount_point = registers->mount_point;
     XFS_DEBUG("xfs: open path=%s flags=0x%04x mode=0x%04x mount_point=%d\n", path, flags, mode, mount_point);
@@ -466,8 +476,14 @@ void xfs_handle_open(volatile struct xfs_registers_t* registers)
 
     struct xfs_handle_t* h = get_handle(handle);
     const struct xfs_engine_mount_t* mounted_engine = &xfs_mounted_engines[mount_point];
-    char resolved_path[XFS_PATH_MAX];
-    int16_t err = xfs_resolve_path(mounted_engine, path, resolved_path, sizeof(resolved_path));
+    char resolved_path[508];
+    int16_t err;
+    /* Explicit absolute HTTP URLs keep signed queries byte-for-byte intact.
+     * Local mounts still resolve paths normally and cannot reinterpret URLs. */
+    if((mounted_engine->engine==&https_engine && !strncmp(path,"https://",8)) ||
+       (mounted_engine->engine==&http_engine && !strncmp(path,"http://",7))) {
+        memcpy(resolved_path,path,strlen(path)+1);err=0;
+    } else err=xfs_resolve_path(mounted_engine,path,resolved_path,sizeof resolved_path);
     if (err)
     {
         XFS_DEBUG("xfs: open path resolution failed: result=%d\n", err);
@@ -1215,6 +1231,28 @@ void xfs_handle_lseek(volatile struct xfs_registers_t* registers)
  * This function processes a command from the registers and dispatches to the appropriate handler
  * FreeRTOS-independent, usable in emulator
  */
+/* VFS SIZE/FREE: KiB, saturated to a signed Z80 long. The desktop
+ * backend advertises at most 2 GiB; this is not a host filesystem quota. */
+static void xfs_handle_space(volatile struct xfs_registers_t* registers, int free_space)
+{
+    const uint8_t mount_point = registers->mount_point;
+    int16_t rc = XFS_ERR_IO;
+    struct xfs_stats stats = {0};
+    memset((void*)registers->workspace, 0, 4);
+    if (mount_point < 4 && ensure_mounted(mount_point)) {
+        struct xfs_engine_mount_t *mount = &xfs_mounted_engines[mount_point];
+        rc = mount->engine->stats ? mount->engine->stats(mount, &stats) : XFS_ERR_NOATTR;
+        if (!rc && !(free_space ? stats.free_known : stats.total_known)) rc = XFS_ERR_NOATTR;
+        if (!rc) {
+            uint64_t kib = (free_space ? stats.free_bytes : stats.total_bytes) / 1024u;
+            if (kib > 2097152u) kib = 2097152u;
+            for (unsigned i = 0; i < 4; ++i) registers->workspace[i] = (uint8_t)(kib >> (8*i));
+        }
+    }
+    registers->result = rc;
+    registers->status = rc ? XFS_STATUS_ERROR : XFS_STATUS_COMPLETE;
+}
+
 void xfs_handle_command(volatile struct xfs_registers_t* registers)
 {
     const uint8_t command = registers->command;
@@ -1317,6 +1355,12 @@ void xfs_handle_command(volatile struct xfs_registers_t* registers)
                 xfs_handle_mount_info(registers);
                 break;
             }
+            case XFS_CMD_SIZE:
+                xfs_handle_space(registers, 0);
+                break;
+            case XFS_CMD_FREE:
+                xfs_handle_space(registers, 1);
+                break;
             case XFS_CMD_CHMOD:
             {
                 xfs_handle_chmod(registers);

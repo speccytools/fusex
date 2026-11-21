@@ -2,10 +2,11 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* Two mailbox workers and one background housekeeping worker. Only the
+/* Two mailbox workers, background housekeeping, and the XFS worker. Only the
  * emulation thread submits and collects jobs. */
 #define CONTROLLER_JOB_BACKGROUND 2u
-#define CONTROLLER_JOB_COUNT 3u
+#define CONTROLLER_JOB_XFS 3u
+#define CONTROLLER_JOB_COUNT 4u
 /**
  * Submit execute(request) on channel in [0, CONTROLLER_JOB_COUNT).
  * Call from the emulation thread. The request pointer is borrowed, not copied;
@@ -39,3 +40,6 @@ void controller_job_cancel_and_wait(void);
  * caller-owned request buffers are not freed. May block on worker completion.
  */
 void controller_job_shutdown(void);
+
+/* Used by an XFS unmount worker: drain other jobs without waiting on itself. */
+void controller_job_cancel_and_wait_except(unsigned excluded);
