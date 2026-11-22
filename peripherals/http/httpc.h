@@ -65,7 +65,6 @@ struct httpc_options { /* Note that get/put/etcetera functions can *write* to th
 	/** Log fmt/ap to file. Arguments are borrowed; return the backend logger
 	 * result (negative on error). Must not change socket or request ownership. */
 	int (*logger)(httpc_options_t *os, void *file, const char *fmt, va_list ap);
-
 	/** Optional retry cancellation hook: nonzero aborts before retry, zero allows
 	 * retry. os is borrowed; used to avoid replaying non-idempotent POST requests. */
 	int (*should_abort)(httpc_options_t *os);
@@ -82,7 +81,11 @@ struct httpc_options { /* Note that get/put/etcetera functions can *write* to th
 	char **argv;      /* custom headers; appended to the HTTP request */
 
 	void *context;    /* For your use, feel free to fill with good thoughts and positive affirmations */
-	struct http_cookie_jar *cookies; /* Optional borrowed mount-owned registry. */
+	struct http_cookie_jar *cookies;
+	/* Filesystem-only transport pooling. Fresh parser/options for every request.
+	 * Internal lease fields are owned by the socket backend, never by callers. */
+	unsigned keepalive, connection_reusable, connection_reused;
+	void *connection_lease;
 	int response;     /* HTTP response code; set after the header is retrieved. */
 };
 
@@ -97,7 +100,6 @@ enum {
 struct httpc;
 typedef struct httpc httpc_t;
 
-/* all functions: return negative on failure, zero or positive on success */
 /**
  * Run GET for NUL-terminated url using configured backend a. Deliver response
  * body chunks to fn(param); buffers are borrowed for each callback. Return
@@ -185,9 +187,6 @@ HTTPC_API int httpc_end_session(httpc_options_t *a);
  */
 HTTPC_API int httpc_tests(httpc_options_t *a);
 
-/* You provide these functions and populate 'httpc_options_t' with them when porting to a new platform 
- * (i.e. Not Unix or Windows) - return negative on failure, zero (HTTPC_OK) on success, and for 
- * open/close/read/write return HTTPC_YIELD if you want the client to yield to its' caller. */
 /**
  * Platform hook: open domain:port (host-order port), optionally TLS when
  * use_ssl!=0, using socketopts. On completion write an owned handle to *socket;

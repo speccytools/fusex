@@ -24,6 +24,8 @@ struct http_cookie {
 struct http_cookie_jar {
     http_cookie_mutex_t lock;
     unsigned refs;
+    /* Optional mount transport cleanup; idle connections do not retain us. */
+    void (*transport_cleanup)(struct http_cookie_jar *);
     unsigned long clock;
     char origin[128];
     struct http_cookie entries[HTTP_COOKIE_SLOTS];
@@ -49,7 +51,7 @@ static inline void http_cookie_retain(struct http_cookie_jar *jar) {
 static inline void http_cookie_release(struct http_cookie_jar *jar) {
     if (!jar) return;
     http_cookie_mutex_lock(&jar->lock);unsigned refs=--jar->refs;http_cookie_mutex_unlock(&jar->lock);
-    if (!refs) { http_cookie_mutex_destroy(&jar->lock);http_cookie_free(jar); }
+    if (!refs) { if(jar->transport_cleanup)jar->transport_cleanup(jar);http_cookie_mutex_destroy(&jar->lock);http_cookie_free(jar); }
 }
 static inline int http_cookie_domain(const char *host,const char *domain) {
     size_t h=strlen(host),d=strlen(domain);

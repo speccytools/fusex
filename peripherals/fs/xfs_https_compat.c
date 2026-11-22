@@ -34,14 +34,14 @@ static _Thread_local int last_response;
 int xfs_https_http_get_buffer(struct http_cookie_jar* cookies, const char* url, char* buffer, size_t* length)
 {
     httpc_options_t options;
-    sck_http_options_init(&options);options.cookies=cookies;
+    sck_http_options_init(&options);options.cookies=cookies;options.keepalive=cookies!=NULL;
     int rc=httpc_get_buffer(&options,url,buffer,length);
     last_response=options.response;return rc;
 }
 
 int xfs_https_http_head(struct http_cookie_jar* cookies, const char* url) {
     httpc_options_t options;
-    sck_http_options_init(&options);options.cookies=cookies;
+    sck_http_options_init(&options);options.cookies=cookies;options.keepalive=cookies!=NULL;
     int rc=httpc_head(&options,url);last_response=options.response;return rc;
 }
 int xfs_https_http_response(void) { return last_response; }
@@ -84,7 +84,7 @@ int xfs_https_http_post(struct http_cookie_jar* cookies, const char* url, char**
     struct post_exchange p={.body=body,.size=size,.discard=discard};
     httpc_options_t options;
     sck_http_options_init(&options);
-    options.cookies=cookies;
+    options.cookies=cookies;options.keepalive=cookies!=NULL;
     options.open=sck_http_open_bounded;
     options.context=&p; /* Enables bounded send/receive as well as connect/TLS. */
     options.argc=count;options.argv=headers;options.receive_buffer_size=4096;

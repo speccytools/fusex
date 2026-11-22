@@ -111,6 +111,8 @@ struct httpc {
 		 redirect      :1, /* if set then a redirect is going on */
 		 length_set    :1, /* has length been set on a PUT/POST? */
 		 open          :1, /* is the file handle open? */
+		 complete      :1, /* full response framing consumed */
+		 close_requested :1, /* Connection: close always wins */
 		 keep_alive    :1, /* does the server support keep-alive? */
 		 progress      :1; /* are we making progress? */
 };
@@ -390,10 +392,8 @@ static int httpc_buffer_add_base64(httpc_t *h, httpc_buffer_t *out, const unsign
 		out->buffer[j++] = encoding_table[(triple >> (0 * 6)) & 0x3F];
 	}
 	static const int mod_table[] = { 0, 2, 1, };
-  {
-    for (int i = 0; i < mod_table[input_length % 3]; i++)
-      out->buffer[j - 1u - i] = '=';
-  }
+	for (int i = 0; i < mod_table[input_length % 3]; i++)
+		out->buffer[j - 1u - i] = '=';
 	assert(j < out->allocated);
 	out->buffer[j] = '\0';
 	out->used = j;
@@ -639,7 +639,7 @@ static int httpc_request_send_header(httpc_t *h, httpc_buffer_t *b0, int op) {
 		}
 	}
 
-	if (httpc_is_reuse(h)) {
+	if (httpc_is_reuse(h) || h->os->keepalive) {
 		if (httpc_buffer_add_string(h, b0, "Connection: keep-alive\r\n") < 0)
 			goto fail;
 	} else {
@@ -660,7 +660,6 @@ static int httpc_request_send_header(httpc_t *h, httpc_buffer_t *b0, int op) {
 			goto fail;
 	}
 
-	/* Resolve cookies against the current redirect target, never the initial URL. */
 	char *cookie = http_cookie_request(h->os->cookies, h->domain, h->path, h->use_ssl);
 	if (cookie) {
 		int added = httpc_buffer_add_string(h, b0, cookie);
@@ -730,7 +729,6 @@ static int httpc_parse_response_field(httpc_t *h, char *line, size_t length) {
 #define X_MACRO_FIELDS \
 	X("Transfer-Encoding:", FLD_TRANSFER_ENCODING) \
 	X("Content-Length:",    FLD_CONTENT_LENGTH)\
-	X("Content-Range:",     FLD_CONTENT_RANGE)\
 	X("Accept-Ranges:",     FLD_ACCEPT_RANGES)\
 	X("Connection:",        FLD_CONNECTION)\
 	X("Location:",          FLD_REDIRECT)
@@ -785,39 +783,22 @@ static int httpc_parse_response_field(httpc_t *h, char *line, size_t length) {
 			return error(h, "cannot handle transfer encoding: %s", line);
 		case FLD_CONNECTION:
 			if (httpc_case_insensitive_search(line, "close")) {
-				h->keep_alive = 0;
+				h->keep_alive = 0;h->close_requested=1;
 				return info(h, "connection close mandatory");
 			}
 			if (httpc_case_insensitive_search(line, "keep-alive")) {
-				h->keep_alive = 1;
+				h->keep_alive = !h->close_requested;
 				return info(h, "connection may be kept alive");
 			}
 			return error(h, "unknown connection type");
 		case FLD_CONTENT_LENGTH:
-			if (httpc_scan_number(&line[fld->length], &h->length, 10) < 0)
+			if (h->length_set || httpc_scan_number(&line[fld->length], &h->length, 10) < 0)
 				return error(h, "invalid content length: %s", line);
-			if (h->os->response == 206 && h->position) {
-				if ((h->length + h->position) < h->length)
-					return error(h, "content length overflow");
-				h->length += h->position;
-			}
 			h->length_set = 1;
 			return info(h, "Content Length: %lu", (unsigned long)h->length);
-		case FLD_CONTENT_RANGE: {
-			char *slash = strchr(&line[fld->length], '/');
-			if (!slash)
-				return error(h, "invalid content range: %s", line);
-			slash++;
-			if (!*slash || *slash == '*')
-				return info(h, "Content Range: %s", line);
-			if (httpc_scan_number(slash, &h->length, 10) < 0)
-				return error(h, "invalid content range total: %s", line);
-			h->length_set = 1;
-			return info(h, "Content Range total: %lu", (unsigned long)h->length);
-		}
 		case FLD_REDIRECT:
 			if (h->os->response >= 300 && h->os->response < 399) {
-				if (h->redirects++ > h->redirects_max)
+				if (h->redirects++ >= h->redirects_max)
 					return error(h, "redirect count exceed max (%u)", (unsigned)h->redirects_max);
 				size_t k = 0, j = 0;
 				for (k = fld->length; C_isspace(line[k]); k++)
@@ -919,19 +900,18 @@ static int httpc_parse_response_header_start_line(httpc_t *h, char *line, const 
 	if (httpc_string_to_number((const char *)&line[i], &resp, j - i, 10) < 0)
 		return error(h, "invalid response number: %s", line);
 	os->response = resp;
-	if (os->response == 200 && h->position) {
-		h->position = 0;
-		h->max = 0;
-	}
 	while (C_isspace(line[j]))
 		j++;
 	if(j >= length)
 		return error(h, "bounds exceeded");
 	char *ok = &line[j];
-	ok[length - 1u] = '\0';
+	/* Line is already NUL-terminated at line[length] by httpc_read_until_line_end()
+	 * (*length is the index where '\0' was written; content is [0..length-1]). Do not
+	 * write line[length-1]: that would clip the reason phrase (e.g. "OK" -> "O").
+	 * The old ok[length-1] was also wrong (writes at line[j+length-1], OOB for j>0). */
 
-	/* For handling redirections: <https://developer.mozilla.org/en-US/docs/Web/HTTP/Redirections> */
-	if (os->response < 200 || os->response > 599)
+	/* Valid status codes are 100–599; 4xx/5xx must parse (not only 2xx/3xx). */
+	if (os->response < 100 || os->response > 599)
 		return error(h, "invalid response number: %u", os->response);
 	if (os->response >= 200 && os->response <= 299) {
 		if (HTTPC_ALLOW_ANY_RESPONSE_STRING)
@@ -975,6 +955,7 @@ static int httpc_parse_response_header(httpc_t *h, httpc_buffer_t *b0) {
 	h->length = 0;
 	h->identity = 1;
 	h->length_set = 0;
+	h->complete=0;h->close_requested=0;
 	h->keep_alive = !(os->flags & HTTPC_OPT_HTTP_1_0);
 	h->accept_ranges = !(os->flags & HTTPC_OPT_HTTP_1_0);
 	b0->used = 0;
@@ -987,6 +968,7 @@ static int httpc_parse_response_header(httpc_t *h, httpc_buffer_t *b0) {
 
 	if (httpc_parse_response_header_start_line(h, (char*)b0->buffer, length) < 0)
 		return error(h, "start line parse failed");
+	h->keep_alive = h->v2==1 && !(os->flags & HTTPC_OPT_HTTP_1_0);
 	for (; hlen < HTTPC_MAX_HEADER; hlen += length) {
 		length = b0->allocated;
 		if (httpc_read_until_line_end(h, b0, &length) < 0)
@@ -1000,8 +982,10 @@ static int httpc_parse_response_header(httpc_t *h, httpc_buffer_t *b0) {
 			return fatal(h, "overflow in length");
 	}
 
-	/* Error responses can establish a session too. Parse all headers before
-	 * reporting failure to the existing status/backoff state machine. */
+	if (length || hlen>=HTTPC_MAX_HEADER) return error(h,"header too long");
+	if (!h->identity && h->length_set) return error(h,"ambiguous response framing");
+	if (os->response<200) return fatal(h,"interim/upgrade response unsupported");
+	/* Preserve status propagation after collecting error-response cookies. */
 	if (os->response >= 400) return error(h, "HTTP error: %d", os->response);
 	return info(h, "header done");
 }
@@ -1031,12 +1015,13 @@ static int httpc_parse_response_body_identity(httpc_t *h, httpc_buffer_t *b0) {
 	assert(b0);
 	if (httpc_is_dead(h))
 		return HTTPC_ERROR;
-
 	if (h->length_set && h->position == h->length)
-		return HTTPC_OK; /* No body: do not wait for a TLS close notification. */
+		return HTTPC_OK;
+
 	b0->used = 0;
 	for (;;) {
 		size_t length = b0->allocated;
+		if (h->length_set) length=MIN(length,h->length-h->position);
 		if (httpc_network_read(h, b0->buffer, &length) < 0)
 			return error(h, "read error");
 		if (length == 0)
@@ -1074,14 +1059,23 @@ static int httpc_parse_response_body_chunked(httpc_t *h, httpc_buffer_t *b0) {
 		httpc_length_t length = 0;
 		if (httpc_string_to_number((char*)b0->buffer, &length, nl, 16) < 0)
 			return error(h, "number format error: %s", b0->buffer);
-		if (length == 0)
-			return info(h, "chunked done");
+		if (length == 0) {
+			/* Consume the entire trailer block before a socket can be reused. */
+			size_t total=0;
+			do {
+				nl=b0->allocated;
+				if (httpc_read_until_line_end(h,b0,&nl)<0) return HTTPC_ERROR;
+				total+=nl+2;
+				if (total>HTTPC_MAX_HEADER) return error(h,"trailers too long");
+			} while (nl);
+			return info(h,"chunked done");
+		}
 
 		b0->used = 0;
 		for (size_t i = 0, l = 0; i < length; i += l) {
 			const size_t requested = MIN(b0->allocated, length - i);
 			l = requested;
-			if (httpc_network_read(h, b0->buffer, &l) < 0)
+			if (httpc_network_read(h, b0->buffer, &l) < 0 || l==0)
 				return error(h, "read failed");
 			if (httpc_execute_rcv_callback(h, b0->buffer, l) < 0)
 				return HTTPC_ERROR;
@@ -1175,21 +1169,25 @@ static int httpc_generate_request_body(httpc_t *h, httpc_buffer_t *b0) {
 	return info(h, "body generated");
 }
 
+/*
+ *
 static inline int httpc_banner(httpc_t *h) {
-	assert(h);
-	USED(h);
-	USED(httpc_log_line); /* warning suppression if HTTPC_LOGGING == 0 */
-	info(h, "Program: "HTTPC_PROGRAM);
-	info(h, "Version: "HTTPC_VERSION);
-	info(h, "Repo:    "HTTPC_REPO);
-	info(h, "Author:  "HTTPC_AUTHOR);
-	info(h, "Email:   "HTTPC_EMAIL);
-	info(h, "Options: stk=%lu tst=%u grw=%u log=%u cons=%u redirs=%u hmax=%lu sz=%u",
-		HTTPC_STACK_BUFFER_SIZE, HTTPC_TESTS_ON, HTTPC_GROW,
-		HTTPC_LOGGING, HTTPC_CONNECTION_ATTEMPTS, HTTPC_REDIRECT_MAX,
-		HTTPC_MAX_HEADER, (unsigned)(sizeof *h));
-	return info(h, "License: "HTTPC_LICENSE);
+    assert(h);
+    USED(h);
+    USED(httpc_log_line);
+info(h, "Program: "HTTPC_PROGRAM);
+info(h, "Version: "HTTPC_VERSION);
+info(h, "Repo:    "HTTPC_REPO);
+info(h, "Author:  "HTTPC_AUTHOR);
+info(h, "Email:   "HTTPC_EMAIL);
+info(h, "Options: stk=%lu tst=%u grw=%u log=%u cons=%u redirs=%u hmax=%lu sz=%u",
+    HTTPC_STACK_BUFFER_SIZE, HTTPC_TESTS_ON, HTTPC_GROW,
+    HTTPC_LOGGING, HTTPC_CONNECTION_ATTEMPTS, HTTPC_REDIRECT_MAX,
+    HTTPC_MAX_HEADER, (unsigned)(sizeof *h));
+return info(h, "License: "HTTPC_LICENSE);
 }
+
+*/
 
 enum { SM_INIT, SM_OPEN, SM_SNDH, SM_SNDB, SM_RCVH, SM_RCVB, SM_REDR, SM_BCKO, SM_SLEP, SM_DONE, };
 
@@ -1231,10 +1229,12 @@ next_state:
 			h->status = fatal(h, "unable to get time");
 			next      = SM_DONE;
 		}
+	    /*
 		if (httpc_banner(h) < 0) {
 			h->status = HTTPC_ERROR;
 			next      = SM_DONE;
 		}
+		*/
 		if (httpc_buffer(h, &h->b0, os->receive_buffer_size ? os->receive_buffer_size : HTTPC_STACK_BUFFER_SIZE) < 0) { h->status = HTTPC_ERROR; next = SM_DONE; break; }
 		if (httpc_buffer(h, &h->burl, strlen(url) + 1) < 0)         { h->status = HTTPC_ERROR; next = SM_DONE; break; }
 		if (httpc_parse_url(h, url) < 0)                      { h->status = HTTPC_ERROR; next = SM_DONE; break; }
@@ -1242,9 +1242,12 @@ next_state:
 			h->retries_max = HTTPC_CONNECTION_ATTEMPTS;
 		if (h->redirects_max == 0)
 			h->redirects_max = HTTPC_REDIRECT_MAX;
+		else if (h->redirects_max == UINT_MAX)
+			h->redirects_max = 0; // Disable redirects (sentinel value)
 		break;
 	case SM_OPEN: {
 		next = SM_SNDH;
+		h->complete=0;os->connection_reusable=0;
 		implies(h->open, httpc_is_reuse(h));
 		implies(h->open, h->keep_alive);
 		if (h->open) /* reuse connection */
@@ -1293,16 +1296,16 @@ next_state:
 			}
 		} else if (y == HTTPC_YIELD) {
 			next = SM_RCVH;
-		} else if (os->response == 204 || os->response == 304) {
-			next = SM_DONE;
 		} else if (h->redirect) {
 			next = SM_REDR;
 		} else if (op == HTTPC_GET && h->max && h->position) {
 			if (os->response == 200) {
-				/* A server may ignore Range. Replay from zero and discard
-				 * bytes already delivered to the callback. */
+				/* The server ignored Range: replay from zero and discard the
+				 * already delivered prefix in the receive callback. */
 				h->position = 0;
 			} else if (os->response == 206 && h->length_set) {
+				/* Content-Length on a 206 response describes only the
+				 * remainder, while position is absolute. */
 				if (h->length > ULONG_MAX - h->position) {
 					h->status = fatal(h, "range length overflow");
 					next = SM_DONE;
@@ -1315,7 +1318,7 @@ next_state:
 	}
 	case SM_RCVB:
 		next = SM_DONE;
-		if (op == HTTPC_GET || op == HTTPC_PUT || op == HTTPC_POST || op == HTTPC_DELETE) {
+		if (op != HTTPC_HEAD && os->response!=204 && os->response!=304) {
 			const httpc_length_t pos = h->position;
 			h->progress = 0;
 			const int r = httpc_parse_response_body(h);
@@ -1326,6 +1329,7 @@ next_state:
 				next = SM_RCVB;
 			}
 		}
+		if (next==SM_DONE) h->complete=1;
 		break;
 	case SM_REDR:
 		next = SM_OPEN;
@@ -1346,13 +1350,18 @@ next_state:
 				h->open = 0;
 			}
 		}
-
-		if (os->should_abort && os->should_abort(os)) {
+		if ((os->keepalive && h->max) || (os->should_abort && os->should_abort(os))) {
 			h->status = HTTPC_ERROR;
 			next = SM_DONE;
 			break;
 		}
 
+		/* A pooled peer may have timed out while idle. Retry once immediately,
+		 * only before any response/body and only for safe read operations. */
+		if (os->connection_reused && !os->response && !h->max &&
+		    (op==HTTPC_GET || op==HTTPC_HEAD)) {
+			os->connection_reused=0;next=SM_OPEN;break;
+		}
 		if (h->retries >= h->retries_max) {
 			h->status = HTTPC_ERROR;
 			next      = SM_DONE;
@@ -1379,6 +1388,10 @@ next_state:
 		break;
 	}
 	case SM_DONE:
+		os->connection_reusable = os->keepalive && h->complete && h->keep_alive &&
+		    !httpc_is_dead(h) && h->status==HTTPC_OK &&
+		    (op==HTTPC_HEAD || os->response==204 || os->response==304 ||
+		     !h->identity || (h->length_set && h->position==h->length));
 		h->retries   = 0;
 		h->redirects = 0;
 		if (h->open) {
@@ -1444,7 +1457,10 @@ int httpc_end_session(httpc_options_t *a) {
 static int httpc_op_stack(httpc_options_t *a, const char *url, int op, httpc_callback rcv, void *rcv_param, httpc_callback snd, void *snd_param) {
 	if (a->state)
 		return HTTPC_ERROR;
-	httpc_t h = { .os = a, .rcv = rcv, .rcv_param = rcv_param, .snd = snd, .snd_param = snd_param, };
+	httpc_t h = { .os = a, .rcv = rcv, .rcv_param = rcv_param, .snd = snd, .snd_param = snd_param };
+	// Disable redirects for HEAD requests
+	if (op == HTTPC_HEAD)
+		h.redirects_max = UINT_MAX;
 	assert(httpc_is_yield_on(&h) == 0);
 	assert(httpc_is_reuse(&h)    == 0);
 	return httpc_state_machine(&h, url, op);
@@ -1466,6 +1482,9 @@ static int httpc_op_heap(httpc_options_t *a, const char *url, int op, httpc_call
 		h->rcv_param = rcv_param;
 		h->snd_param = snd_param;
 	}
+	// Disable redirects for HEAD requests
+	if (op == HTTPC_HEAD)
+		h->redirects_max = UINT_MAX;
 	const int r = httpc_state_machine(h, url, op);
 	if (r != HTTPC_YIELD && r != HTTPC_REUSE)
 		a->state = NULL; /* make sure this is not reused */
@@ -1828,19 +1847,17 @@ int httpc_tests(httpc_options_t *a) {
 		{ "404.com",           -404, },
 	};
 	const size_t file_tests_count = sizeof (file_tests) / sizeof (file_tests[0]);
-  {
-    for (size_t i = 0; i < file_tests_count; i++) {
-      const struct file_test *ft = &file_tests[i];
-      httpc_t h = { .os = a, };
-      a->socketopts = &h;
-      info(&h, "Test GET on URL '%s'", ft->file);
-      const int code = httpc_get(a, ft->file, NULL, NULL);
-      if (code != ft->error)
-        r = error(&h, "Test GET on URL '%s' failed: got %d and expected %d", ft->file, code, ft->error);
-      else
-        info(&h, "Test GET on URL '%s' passed", ft->file);
-      a->socketopts = NULL;
-    }
-  }
+	for (size_t i = 0; i < file_tests_count; i++) {
+		const struct file_test *ft = &file_tests[i];
+		httpc_t h = { .os = a, };
+		a->socketopts = &h;
+		info(&h, "Test GET on URL '%s'", ft->file);
+		const int code = httpc_get(a, ft->file, NULL, NULL);
+		if (code != ft->error)
+			r = error(&h, "Test GET on URL '%s' failed: got %d and expected %d", ft->file, code, ft->error);
+		else
+			info(&h, "Test GET on URL '%s' passed", ft->file);
+		a->socketopts = NULL;
+	}
 	return r;
 }

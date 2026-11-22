@@ -144,6 +144,7 @@ endif
 
 noinst_HEADERS += \
                   peripherals/http/http_cookie.h \
+                  peripherals/http/http_connection.h \
                   peripherals/nic/match.h \
                   peripherals/nic/match_compat.h \
                   peripherals/nic/match_layout.h \

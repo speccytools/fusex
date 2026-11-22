@@ -820,10 +820,9 @@ static int post_commit(struct xfs_handle_https_file_t* file, int discard)
     int rc=post_headers(file,headers,&count,&body);
     if(!rc && file->request_size-body>POST_BODY_LIMIT)rc=XFS_ERR_FBIG;
     if(!rc) {
-        char length[48], connection[]="Connection: close";
+        char length[48];
         snprintf(length,sizeof length,"Content-Length: %lu",(unsigned long)(file->request_size-body));
         headers[count++]=length;
-        headers[count++]=connection;
         rc=xfs_https_http_post(file->cookies,file->url,headers,count,file->request+body,file->request_size-body,
             &file->response,&file->response_size,discard);
     }

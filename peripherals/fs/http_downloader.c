@@ -80,6 +80,7 @@ static int download_socket_close(httpc_options_t *options, void *socket)
     http_download_t *h = options->context;
     pthread_mutex_lock(&h->lock);
     h->socket = NULL;
+    if (h->cancelled) options->connection_reusable=0;
     pthread_mutex_unlock(&h->lock);
     return sck_http_close(options, socket);
 }
@@ -160,6 +161,7 @@ static void *download_worker(void *unused)
             sck_http_options_init(&h->options);
             h->options.cookies = h->cookies;
             h->options.context = h;
+            h->options.keepalive = h->cookies != NULL;
             h->options.open = download_socket_open;
             h->options.close = download_socket_close;
             h->options.should_abort = download_should_abort;

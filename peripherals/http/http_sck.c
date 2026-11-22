@@ -2,6 +2,7 @@
 
 #include "http_sck.h"
 #include "httpc.h"
+#include "http_connection.h"
 
 #include <string.h>
 #include <stdlib.h>
@@ -55,6 +56,21 @@ void* malloc_allocator(void *arena, void *ptr, size_t oldsz, size_t newsz)
     return NULL;
 }
 
+/* Apply the requesting operation's timeout even when HEAD originally opened
+ * the socket that is now leased to a streaming GET or bounded POST. */
+static void sck_http_set_timeout(compat_socket_t fd, int bounded)
+{
+#ifdef WIN32
+    DWORD timeout = bounded ? 3000 : 10000;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeout, sizeof timeout);
+#else
+    struct timeval timeout = { .tv_sec = bounded ? 3 : 10, .tv_usec = 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
+#endif
+}
+
 static int sck_http_open_internal(httpc_options_t *os, void **socket_out, void *opts, const char *domain, const unsigned short port, int use_ssl, int bounded)
 {
     (void)os;
@@ -66,6 +82,9 @@ static int sck_http_open_internal(httpc_options_t *os, void **socket_out, void *
     compat_socket_t fd = compat_socket_invalid;
     tls_socket_t *tls = NULL;
     fuse_http_socket_t *sock = NULL;
+
+    printf("http: opening new %s connection to %s:%u\n",
+           use_ssl ? "HTTPS" : "HTTP", domain, (unsigned)port);
 
     // Resolve hostname
     memset(&hints, 0, sizeof(hints));
@@ -103,19 +122,7 @@ static int sck_http_open_internal(httpc_options_t *os, void **socket_out, void *
     }
 #endif
 
-    /* Streaming file handles must release their worker after a silent peer. */
-    if (os->context)
-    {
-#ifdef WIN32
-        DWORD timeout = bounded ? 3000 : 10000;
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof(timeout));
-        if(bounded)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeout, sizeof(timeout));
-#else
-        struct timeval timeout = { .tv_sec = bounded ? 3 : 10, .tv_usec = 0 };
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-        if(bounded)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-#endif
-    }
+    if (os->context || os->keepalive) sck_http_set_timeout(fd,bounded);
 
     // Set socket to blocking mode
     // Note: compat_socket_blocking_mode has inverted logic (bug in compat layer)
@@ -186,14 +193,27 @@ static int sck_http_open_internal(httpc_options_t *os, void **socket_out, void *
     return HTTPC_OK;
 }
 
+static int sck_http_open_pooled(httpc_options_t *os, void **out, void *opts, const char *domain, unsigned short port, int ssl, int bounded)
+{
+    *out=http_connection_checkout(os,domain,port,ssl);
+    if (*out) {
+        printf("http: reusing %s connection to %s:%u\n",
+               ssl ? "HTTPS" : "HTTP", domain, (unsigned)port);
+        sck_http_set_timeout(((fuse_http_socket_t *)*out)->fd,bounded);
+        return HTTPC_OK;
+    }
+    int rc=sck_http_open_internal(os,out,opts,domain,port,ssl,bounded);
+    if (rc!=HTTPC_OK) http_connection_return(os,NULL);
+    return rc;
+}
 int sck_http_open(httpc_options_t *os, void **out, void *opts, const char *domain, unsigned short port, int ssl)
-{ return sck_http_open_internal(os,out,opts,domain,port,ssl,0); }
+{ return sck_http_open_pooled(os,out,opts,domain,port,ssl,0); }
 int sck_http_open_bounded(httpc_options_t *os, void **out, void *opts, const char *domain, unsigned short port, int ssl)
-{ return sck_http_open_internal(os,out,opts,domain,port,ssl,1); }
+{ return sck_http_open_pooled(os,out,opts,domain,port,ssl,1); }
 
 int sck_http_close(httpc_options_t *os, void *socket)
 {
-    (void)os;
+    if (http_connection_return(os,socket)) return HTTPC_OK;
     
     if (!socket)
         return HTTPC_OK;
