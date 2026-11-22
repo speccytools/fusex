@@ -53,7 +53,7 @@ have no public root page. Missing non-root prefixes remain errors. Existing
 From the repository root, with native libfusex built:
 
 ```
-make -C itch-resource test-http-filesystem
+make -C itch-browser test-http-filesystem
 ```
 
 Covers HTTP/HTTPS, split headers, binary bodies, read/close commit, zero-length
