@@ -7,6 +7,7 @@ import struct
 import tempfile
 import threading
 import time
+from im1_runtime import Processor
 
 PAYLOAD = bytes(range(256)) * 4096
 started = threading.Event()
@@ -49,9 +50,20 @@ def main():
         lib.spectranet_ram_page.argtypes = (ctypes.c_uint8,)
         lib.spectranet_ram_page.restype = ctypes.POINTER(ctypes.c_uint8)
         args = [b'fusex', b'--machine=48', b'--spectranet', b'--no-spectranet-disable', b'--no-banner']
+        if os.environ.get('FUSEX_ROM_DIR'):
+            args.append(('--rom-dir='+os.environ['FUSEX_ROM_DIR']).encode())
         assert lib.fuse_init(len(args), (ctypes.c_char_p * len(args))(*args)) == 0
         try:
             for _ in range(400): lib.spectrum_do_frame()
+            # The boot menu also polls channel 0. Give this test sole mailbox
+            # ownership while keeping the Z80 running for responsiveness checks.
+            lib.writebyte.argtypes = (ctypes.c_uint16, ctypes.c_uint8)
+            for address, value in enumerate((0xf3, 0x18, 0xfe), 0x8000):
+                lib.writebyte(address, value)
+            cpu = Processor.in_dll(lib, 'z80')
+            cpu.pc.word = 0x8000
+            cpu.iff1 = cpu.iff2 = cpu.halted = 0
+            lib.controller_job_cancel_and_wait()
             controller = (ctypes.c_uint8 * 4096).in_dll(lib, 'spectranext_controller')
             xfs = (ctypes.c_uint8 * 4096).in_dll(lib, 'xfs_registers')
             base = (ctypes.c_char * 512).in_dll(lib, 'xfs_base_path').value.decode()

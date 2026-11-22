@@ -8,6 +8,7 @@ not a pacing test. Fixtures are generated, not copyrighted game snapshots.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -95,6 +96,8 @@ def capture(executable, fixture, output, machine, separation="none", tape=None):
     options = ["--no-autosave-settings", "--rom-48", str(roms / "48.rom"),
                "--rom-128-0", str(roms / "128-0.rom"),
                "--rom-128-1", str(roms / "128-1.rom")]
+    if os.environ.get('FUSEX_ROM_DIR'):
+        options += ['--rom-dir', os.environ['FUSEX_ROM_DIR']]
     if tape is not None:
         options += ["--tape", str(tape), "--no-auto-load", "--no-fastload",
                     "--no-traps", "--no-accelerate-loader"]
