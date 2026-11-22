@@ -199,35 +199,9 @@ static int16_t overlay_stats(const struct xfs_engine_mount_t* mount, struct xfs_
         return XFS_ERR_INVAL;
 
     memset(stats, 0, sizeof(*stats));
-    bool found = false;
-    for (uint8_t i = 0; i < overlay->layer_count; ++i)
-    {
-        xfs_overlay_layer_t* layer = &overlay->layers[i];
-        if (!overlay_layer_available(layer) || !layer->config->engine->stats)
-            continue;
-
-        struct xfs_stats child;
-        if (layer->config->engine->stats(&layer->mount, &child) != XFS_ERR_OK)
-            continue;
-
-        found = true;
-        if (child.total_known && (!stats->total_known || child.total_bytes > stats->total_bytes))
-        {
-            stats->total_known = 1;
-            stats->total_bytes = child.total_bytes;
-        }
-        if (child.used_known && (!stats->used_known || child.used_bytes > stats->used_bytes))
-        {
-            stats->used_known = 1;
-            stats->used_bytes = child.used_bytes;
-        }
-        if (child.free_known && (!stats->free_known || child.free_bytes > stats->free_bytes))
-        {
-            stats->free_known = 1;
-            stats->free_bytes = child.free_bytes;
-        }
-    }
-    return found ? XFS_ERR_OK : XFS_ERR_NOATTR;
+    xfs_overlay_layer_t* layer = overlay_write_layer(overlay);
+    if (!layer || !layer->config->engine->stats) return XFS_ERR_NOATTR;
+    return layer->config->engine->stats(&layer->mount, stats);
 }
 
 static bool overlay_is_system_dir(const xfs_overlay_mount_t* overlay, const char* path)
