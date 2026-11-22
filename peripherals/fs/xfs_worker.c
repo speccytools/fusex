@@ -46,6 +46,7 @@ char xfs_base_path[512];
 
 void xfs_init()
 {
+    xfs_overlay_reset_tmp();
     xfs_compat_init();
 
     snprintf(xfs_base_path, sizeof(xfs_base_path), "%s/xfs", compat_get_config_path());
@@ -92,6 +93,7 @@ void xfs_reset(void)
     
     // Call xfs_free() from xfs.c to clean up all resources
     xfs_free();
+    xfs_overlay_reset_tmp();
     controller_job_poll(CONTROLLER_JOB_XFS);
     request_pending = false;
     xfs_registers.command = 0;

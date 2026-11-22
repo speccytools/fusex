@@ -797,3 +797,59 @@ const struct xfs_engine_t xfs_ram_engine = {
     .chmod = fs_chmod,
     .free_handle = fs_free_handle,
 };
+
+/* Native boot cleanup cannot use the public 63-character directory records:
+ * host files can have longer names and the browser hides dotfiles. */
+int16_t xfs_compat_clear_tmp(const struct xfs_engine_mount_t *mount)
+{
+    if (mount->engine != &xfs_ram_engine) return XFS_ERR_OK;
+    char *path = malloc(PATH_MAX);
+    if (!path) return XFS_ERR_NOMEM;
+    build_path("/tmp", path);
+    size_t root = strlen(path);
+    int16_t result = XFS_ERR_OK;
+    for (;;) {
+        struct stat st;
+#ifdef WIN32
+        int status = stat(path, &st);
+        DWORD attrs = GetFileAttributesA(path);
+        bool link = attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT);
+#else
+        int status = lstat(path, &st);
+        bool link = !status && S_ISLNK(st.st_mode);
+#endif
+        if (status) { result = errno == ENOENT && strlen(path) == root ? 0 : xfs_error_from_errno(errno); break; }
+        if (link || !S_ISDIR(st.st_mode)) {
+#ifdef WIN32
+            int removed = link && S_ISDIR(st.st_mode) ? rmdir(path) : unlink(path);
+#else
+            int removed = unlink(path);
+#endif
+            if (removed) { result = xfs_error_from_errno(errno); break; }
+        } else {
+            DIR *dir = opendir(path);
+            if (!dir) { result = xfs_error_from_errno(errno); break; }
+            struct dirent *entry;
+            errno = 0;
+            do { entry = readdir(dir); }
+            while (entry && (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")));
+            int saved = errno;
+            size_t end = strlen(path);
+            if (entry) {
+                size_t n = strlen(entry->d_name);
+                if (end + n + 2 > PATH_MAX) result = XFS_ERR_NAMETOOLONG;
+                else { path[end] = '/'; memcpy(path + end + 1, entry->d_name, n + 1); }
+            }
+            bool child = entry != NULL;
+            if (closedir(dir) && !saved) saved = errno;
+            if (saved) result = xfs_error_from_errno(saved);
+            if (result) break;
+            if (child) continue;
+            if (rmdir(path)) { result = xfs_error_from_errno(errno); break; }
+        }
+        if (strlen(path) == root) break;
+        *strrchr(path, '/') = 0;
+    }
+    free(path);
+    return result;
+}

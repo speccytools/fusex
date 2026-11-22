@@ -6,6 +6,13 @@
 
 #define XFS_OVERLAY_INITIAL_READDIR_CAPACITY 8u
 
+static uint8_t tmp_cleaned_layers;
+
+void xfs_overlay_reset_tmp(void)
+{
+    tmp_cleaned_layers = 0;
+}
+
 typedef struct
 {
     const xfs_overlay_layer_config_t* config;
@@ -110,6 +117,23 @@ static int16_t overlay_mount(const struct xfs_engine_t* engine, const char* host
         {
             layer->mount.engine = layer_config->engine;
             overlay->layer_count++;
+            /* Boot cleanup is lazy: storage may not be available until mount.
+             * Ordinary unmount/remount must not erase a running app's files. */
+            if (config == &xfs_default_overlay && overlay_layer_available(layer)
+                && !(tmp_cleaned_layers & (1u << i)))
+            {
+                err = xfs_compat_clear_tmp(&layer->mount);
+                if (err != XFS_ERR_OK)
+                {
+                    for (uint8_t j = 0; j < overlay->layer_count; ++j)
+                        if (overlay->layers[j].config->engine->unmount)
+                            overlay->layers[j].config->engine->unmount(
+                                overlay->layers[j].config->engine, &overlay->layers[j].mount);
+                    free(overlay);
+                    return err;
+                }
+                tmp_cleaned_layers |= (1u << i);
+            }
         }
         else if (first_error == XFS_ERR_NOENT)
         {
@@ -125,6 +149,10 @@ static int16_t overlay_mount(const struct xfs_engine_t* engine, const char* host
 
     int default_layer = overlay_layer_index_for_config(overlay, config->default_layer);
     overlay->default_layer = &overlay->layers[default_layer >= 0 ? (uint8_t)default_layer : (overlay->layer_count - 1)];
+    /* Creation uses the same layer as later writes, including USB fallback. */
+    xfs_overlay_layer_t *writable = overlay_write_layer(overlay);
+    if (writable && writable->config->engine->mkdir)
+        writable->config->engine->mkdir(&writable->mount, "/tmp");
     out_mount->mount_data = overlay;
     XFS_DEBUG("overlay: mount success layers=%u default=%p\n", overlay->layer_count,
         (void*)overlay->default_layer);
