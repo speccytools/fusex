@@ -138,3 +138,13 @@ int engine_fs_read_entire(struct xfs_engine_mount_t *mnt, struct xfs_handle_t *h
     buf[*out_len] = '\0';
     return 0;
 }
+
+int64_t engine_fs_read_size(struct xfs_engine_mount_t *mnt, struct xfs_handle_t *h, const char *path)
+{
+    if (mnt->engine == &https_engine || mnt->engine == &http_engine)
+        return xfs_https_file_size(h);
+    struct xfs_stat_info info;
+    if (mnt->engine->stat && !mnt->engine->stat(mnt,path,&info) && info.type==XFS_TYPE_REG)
+        return info.size;
+    return -1;
+}

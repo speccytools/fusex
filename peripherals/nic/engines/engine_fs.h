@@ -39,3 +39,6 @@ int engine_fs_write_le_string(struct xfs_engine_mount_t *mnt, struct xfs_handle_
  * Returns ENGINE_FS_RATE_LIMIT for HTTP 429, otherwise -1 on error.
  */
 int engine_fs_read_entire(struct xfs_engine_mount_t *mnt, struct xfs_handle_t *h, uint8_t **out, size_t *out_len);
+
+/* Best-effort size metadata without consuming or seeking the open source. */
+int64_t engine_fs_read_size(struct xfs_engine_mount_t *mnt, struct xfs_handle_t *h, const char *path);

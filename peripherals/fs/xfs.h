@@ -442,3 +442,6 @@ extern void xfs_handle_mount_info(volatile struct xfs_registers_t* registers);
 
 // Mounted engines array (shared between task and emulator)
 extern struct xfs_engine_mount_t xfs_mounted_engines[4];
+
+/* Size metadata for an already-open HTTP(S) file; -1 means unknown. */
+int64_t xfs_https_file_size(const struct xfs_handle_t *handle);

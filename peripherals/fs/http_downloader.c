@@ -357,3 +357,13 @@ void http_downloader_cancel_all(void)
     }
     pthread_mutex_unlock(&worker_lock);
 }
+
+int64_t http_downloader_size(http_download_t *h)
+{
+    if (!h) return -1;
+    pthread_mutex_lock(&h->lock);
+    int64_t size = h->content_size ? (int64_t)h->content_size :
+        h->finished && !h->body_seen && !h->result ? 0 : -1;
+    pthread_mutex_unlock(&h->lock);
+    return size;
+}

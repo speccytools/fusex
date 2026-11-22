@@ -1496,3 +1496,11 @@ const struct xfs_engine_t http_engine = {
     .chmod = https_chmod,
     .free_handle = https_free_handle,
 };
+
+int64_t xfs_https_file_size(const struct xfs_handle_t *handle)
+{
+    struct xfs_handle_https_file_t *file=get_https_file_handle(handle);
+    if (!file || !file->live) return -1;
+    if (file->post) return file->sent && !file->result ? (int64_t)file->response_size : -1;
+    return http_downloader_size(file->download);
+}

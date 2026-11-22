@@ -25,3 +25,6 @@ void http_downloader_close(http_download_t *download);
 
 /* Abort the active transfer and wake any blocked reader or open. */
 void http_downloader_cancel_all(void);
+
+/* Metadata only: response length, or -1 when unknown. Does not seek. */
+int64_t http_downloader_size(http_download_t *download);
