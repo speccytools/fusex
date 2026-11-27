@@ -120,7 +120,8 @@ typedef union spectranext_workspace
     {
         struct
         {
-            char input_file[128];
+            /* Spectranext 1.6 ABI: rebuild pre-1.6 direct/async callers. */
+            char input_file[512];
             char output_file[128];
             char operation[256];
             int8_t result;
@@ -198,3 +199,7 @@ _Static_assert(offsetof(struct spectranext_controller_t, command1) == 0xFFCu, "C
 _Static_assert(offsetof(struct spectranext_controller_t, status1) == 0xFFDu, "Channel 1 status");
 
 #pragma pack(pop)
+
+_Static_assert(offsetof(spectranext_workspace_t, enginecall.io.output_file) == 512u, "engine output ABI");
+_Static_assert(offsetof(spectranext_workspace_t, enginecall.io.operation) == 640u, "engine operation ABI");
+_Static_assert(offsetof(spectranext_workspace_t, enginecall.io.result) == 896u, "engine result ABI");

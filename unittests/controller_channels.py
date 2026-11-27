@@ -89,7 +89,7 @@ def main():
                 assert status(channel) == expected, (channel, status(channel))
                 return frames
             def engine(channel, source, output, operation='cp'):
-                submit(channel, 6, struct.pack('<128s128s256s', source.encode(), output.encode(), operation.encode()))
+                submit(channel, 6, struct.pack('<512s128s256s', source.encode(), output.encode(), operation.encode()))
             def read(channel, page, offset, count=512):
                 submit(channel, 8, struct.pack('<128sIBHI', b'/seed.bin', 0, page, offset, count))
             def mount():
@@ -112,7 +112,7 @@ def main():
                 assert open(os.path.join(base, f'range{channel}.bin'), 'rb').read() == PAYLOAD[100:100 + 65536]
                 for operation in ('not-an-engine', 'lz4'):
                     engine(channel, '0:seed.bin', '', operation); wait(channel, 1)
-                    assert ctypes.c_int8(controller[start + 512]).value == -1
+                    assert ctypes.c_int8(controller[start + 896]).value == -1
             print('PASS: both channels dispatch status, scan/AP, DNS, XFS_READ, ranged enginecalls and errors')
             mount()
             for background in range(2):
@@ -121,11 +121,11 @@ def main():
                 engine(background, '3:slow', 'slow.bin')
                 assert started.wait(2)
                 assert status(background) == 0xff
-                original = bytes(controller[(0xc00 if background else 0x800):][:512])
+                original = bytes(controller[(0xc00 if background else 0x800):][:896])
                 # Busy writes must not corrupt worker-owned arguments or finish it early.
                 submit(background, 0, b'corrupt')
                 assert status(background) == 0xff
-                assert bytes(controller[(0xc00 if background else 0x800):][:512]) == original
+                assert bytes(controller[(0xc00 if background else 0x800):][:896]) == original
                 for _ in range(10):
                     read(foreground, 0xd0, 0, 8192); wait(foreground)
                     assert bytes(lib.spectranet_ram_page(0xd0)[:4096]) == PAYLOAD[:4096]

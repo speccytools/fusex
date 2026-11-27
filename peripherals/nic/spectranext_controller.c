@@ -425,7 +425,7 @@ static void execute_request(void *argument)
         }
         case SPECTRANEXT_CMD_ENGINECALL:
         {
-            request->workspace.enginecall.io.input_file[127] = '\0';
+            request->workspace.enginecall.io.input_file[511] = '\0';
             request->workspace.enginecall.io.output_file[127] = '\0';
             request->workspace.enginecall.io.operation[255] = '\0';
             worker_mount = request->default_mount;

@@ -62,7 +62,7 @@ int spectranext_enginecall_dispatch(const char *input_file, const char *output_f
 
 typedef struct
 {
-    char input_file[128];
+    char input_file[512];
     char output_file[128];
     char operation[256];
     int result;
