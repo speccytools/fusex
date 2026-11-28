@@ -120,7 +120,19 @@ typedef union spectranext_workspace
     {
         struct
         {
-            /* Spectranext 1.6 ABI: rebuild pre-1.6 direct/async callers. */
+            /* Deprecated command 6, retained only for existing binaries. */
+            char input_file[128];
+            char output_file[128];
+            char operation[256];
+            int8_t result;
+        } io;
+    } enginecall_legacy;
+
+    struct
+    {
+        struct
+        {
+            /* Command 22, Spectranext 1.6 and newer. */
             char input_file[512];
             char output_file[128];
             char operation[256];
@@ -203,3 +215,9 @@ _Static_assert(offsetof(struct spectranext_controller_t, status1) == 0xFFDu, "Ch
 _Static_assert(offsetof(spectranext_workspace_t, enginecall.io.output_file) == 512u, "engine output ABI");
 _Static_assert(offsetof(spectranext_workspace_t, enginecall.io.operation) == 640u, "engine operation ABI");
 _Static_assert(offsetof(spectranext_workspace_t, enginecall.io.result) == 896u, "engine result ABI");
+
+/* Private compatibility command; deliberately absent from the SDK. */
+#define SPECTRANEXT_CMD_ENGINECALL_LEGACY 6u
+_Static_assert(offsetof(spectranext_workspace_t, enginecall_legacy.io.output_file) == 128u, "legacy output ABI");
+_Static_assert(offsetof(spectranext_workspace_t, enginecall_legacy.io.operation) == 256u, "legacy operation ABI");
+_Static_assert(offsetof(spectranext_workspace_t, enginecall_legacy.io.result) == 512u, "legacy result ABI");

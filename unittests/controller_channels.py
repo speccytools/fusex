@@ -89,7 +89,7 @@ def main():
                 assert status(channel) == expected, (channel, status(channel))
                 return frames
             def engine(channel, source, output, operation='cp'):
-                submit(channel, 6, struct.pack('<512s128s256s', source.encode(), output.encode(), operation.encode()))
+                submit(channel, 22, struct.pack('<512s128s256s', source.encode(), output.encode(), operation.encode()))
             def read(channel, page, offset, count=512):
                 submit(channel, 8, struct.pack('<128sIBHI', b'/seed.bin', 0, page, offset, count))
             def mount():
@@ -113,6 +113,17 @@ def main():
                 for operation in ('not-an-engine', 'lz4'):
                     engine(channel, '0:seed.bin', '', operation); wait(channel, 1)
                     assert ctypes.c_int8(controller[start + 896]).value == -1
+            # Old binaries retain command 6 and the 128/128/256 layout.
+            for channel in range(2):
+                start = 0xc00 if channel else 0x800
+                for command,fmt,result_offset in [(6,'<128s128s256s',512),(22,'<512s128s256s',896),(6,'<128s128s256s',512)]:
+                    name=f'compat-{channel}-{command}.bin'
+                    submit(channel,command,struct.pack(fmt,b'0:seed.bin',name.encode(),b'cp 2 31'));wait(channel)
+                    assert controller[start+result_offset]==0
+                    assert open(os.path.join(base,name),'rb').read()==PAYLOAD[2:33]
+                    submit(channel,command,struct.pack(fmt,b'0:seed.bin',b'',b'unknown'));wait(channel,1)
+                    assert ctypes.c_int8(controller[start+result_offset]).value==-1
+            print('PASS: legacy and new layouts interleave on both channels')
             print('PASS: both channels dispatch status, scan/AP, DNS, XFS_READ, ranged enginecalls and errors')
             mount()
             for background in range(2):
