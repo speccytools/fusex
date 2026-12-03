@@ -121,6 +121,12 @@ flash_am29f010_read( flash_am29f010_t *self, libspectrum_byte page, libspectrum_
   return self->memory[ flash_offset ];
 }
 
+int
+flash_am29f010_write_pending(flash_am29f010_t *self)
+{
+  return self->flash_state == FLASH_STATE_PROGRAM || self->flash_state == FLASH_STATE_CYCLE6;
+}
+
 void
 flash_am29f010_write( flash_am29f010_t *self, libspectrum_byte page, libspectrum_word address, libspectrum_byte b )
 {

@@ -1151,7 +1151,7 @@ shift
       {
 	libspectrum_byte opcode2;
 	contend_read( PC, 4 );
-	opcode2 = readbyte_internal( PC ); PC++;
+	opcode2 = fetch_m1_opcode( PC ); PC++;
 	R++;
 #ifdef HAVE_ENOUGH_MEMORY
 	switch(opcode2) {

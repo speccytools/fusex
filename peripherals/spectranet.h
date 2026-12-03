@@ -98,6 +98,8 @@ void spectranet_unpage( void );
 void spectranet_retn( void );
 /* True only while Spectranet is electrically supplying its ROM/RAM window. */
 int spectranet_romcs_active( void );
+void spectranet_vault_mapping_changed( void );
+void spectranet_vault_m1( libspectrum_word address );
 
 /* Spectranet-side handling of opcode fetches. The standard early handler
    implements the device's native traps; the late handler implements PAGEOUT. */

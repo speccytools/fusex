@@ -43,6 +43,8 @@
 #include "module.h"
 #include "nic/w5100.h"
 #include "nic/match.h"
+#include "nic/vault_gate.h"
+#include "rzx.h"
 #include "periph.h"
 #include "peripherals/expansion_bus.h"
 #include "peripherals/spectranext_esxdos.h"
@@ -234,6 +236,7 @@ spectranet_save_flash_rom( void )
 static int
 spectranet_load_flash_rom( libspectrum_byte *rom )
 {
+  vault_gate_invalidate();
   const char *config_path = compat_get_config_path();
   utils_file spectranet_rom;
   utils_file local_rom;
@@ -315,6 +318,7 @@ spectranet_nmi( void )
 void
 spectranet_unpage( void )
 {
+  vault_gate_exit();
   if( !spectranet_paged )
     return;
 
@@ -376,6 +380,27 @@ spectranet_m1_late( libspectrum_word address )
     spectranet_unpage();
 }
 
+void
+spectranet_vault_m1( libspectrum_word address )
+{
+  if( vault_gate_tracking() ) {
+    memory_page *page = &memory_map_read[address >> MEMORY_PAGE_SIZE_LOGARITHM];
+    bool owned = address >= 0x2000 && address < 0x3000 && spectranet_romcs_active() &&
+                 page->source == spectranet_source && page->page_num < 0x1f &&
+                 page->page == spectranet_current_map[address >> MEMORY_PAGE_SIZE_LOGARITHM].page &&
+                 memory_current_screen == 5 && !settings_current.writable_roms && !rzx_playback;
+    vault_gate_fetch(owned, address, page->page_num, owned ? page->page - page->offset : NULL);
+  }
+}
+
+void
+spectranet_vault_mapping_changed( void )
+{
+  /* Called after all ROMCS devices applied their mappings. A remap is not
+     an M1 and cannot start a prearmed invocation. */
+  if( vault_gate_private() ) spectranet_vault_m1( 0x2000 );
+}
+
 static void
 spectranet_im1_opcode( libspectrum_word address, libspectrum_byte opcode )
 {
@@ -431,6 +456,7 @@ void
 spectranet_map_page( int dest, int source )
 {
   int i;
+  vault_gate_exit();
   int w5100_page = source >= 0x40 && source < 0x48;
   int xfs_page = (source == XFS_SPECTRANET_PAGE);
   int spectranext_config_page = (source == SPECTRANEXT_CONTROLLER_PAGE);
@@ -499,6 +525,7 @@ spectranet_hard_reset( void )
 static void
 spectranet_reset( int hard_reset )
 {
+  vault_gate_invalidate();
   spectranet_im1_handoff = 0;
   spectranet_map_page( 0, 0x00 );
   spectranet_map_page( 3, 0xc0 );
@@ -657,6 +684,7 @@ spectranet_enabled_snapshot( libspectrum_snap *snap )
 static void
 spectranet_from_snapshot( libspectrum_snap *snap )
 {
+  vault_gate_invalidate();
   /* A snapshot restores architectural paging, not an in-flight bus cycle. */
   spectranet_im1_handoff = 0;
   if( !libspectrum_snap_spectranet_active( snap ) )
@@ -850,6 +878,13 @@ spectranext_compatibility_read( libspectrum_word port, libspectrum_byte *attache
   return periph_is_active( PERIPH_TYPE_DIVMMC ) ? 1 : 0;
 }
 
+static void
+spectranext_compatibility_write( libspectrum_word port, libspectrum_byte data )
+{
+  if( port == SPECTRANEXT_PREARM_PORT && data == SPECTRANEXT_PREARM_VALUE &&
+      !settings_current.spectranet_disable ) vault_gate_prearm();
+}
+
 static const periph_port_t spectranet_ports[] = {
   { 0xffff, 0x003b, NULL, spectranet_page_a },
   { 0xffff, 0x013b, NULL, spectranet_page_b },
@@ -858,7 +893,7 @@ static const periph_port_t spectranet_ports[] = {
   { 0xffff, 0x043b, NULL, spectranext_stdout_write },
   { 0xffff, 0x053b, NULL, spectranet_page_0 },
   { 0xffff, 0x063b, NULL, spectranet_page_3 },
-  { 0xffff, 0x073b, spectranext_compatibility_read, NULL },
+  { 0xffff, 0x073b, spectranext_compatibility_read, spectranext_compatibility_write },
   { 0, 0, NULL, NULL }
 };
 
@@ -921,6 +956,7 @@ static void
 spectranet_end( void )
 {
   controller_job_shutdown();
+  vault_gate_shutdown();
   match_reset();
   nic_w5100_free( w5100 );
   w5100 = NULL;
@@ -977,12 +1013,19 @@ spectranet_xfs_write( memory_page *page, libspectrum_word address, libspectrum_b
 libspectrum_byte
 spectranet_spectranext_config_read( memory_page *page, libspectrum_word address )
 {
+  if( vault_gate_private() && address >= 0x1000 && address < 0x2000 )
+    return vault_gate_read(address & 0xfff);
   return spectranext_controller_read( page, address );
 }
 
 void
 spectranet_spectranext_config_write( memory_page *page, libspectrum_word address, libspectrum_byte b )
 {
+  if( vault_gate_private() && address >= 0x1000 && address < 0x2000 ) {
+    vault_gate_write(address & 0xfff, b);
+    return;
+  }
+  if( vault_gate_private() ) vault_gate_exit();
   spectranext_controller_write( page, address, b );
 }
 
@@ -998,6 +1041,10 @@ spectranet_flash_rom_read( memory_page *page, libspectrum_word address )
 void
 spectranet_flash_rom_write( libspectrum_word address, libspectrum_byte b )
 {
+  /* The backing array can be reached through each flash mapping. */
+  if( address < 0x4000 && spectranet_current_map[address >> MEMORY_PAGE_SIZE_LOGARITHM].page_num < 32 )
+    vault_gate_invalidate();
+  if( vault_gate_private() ) return;
   int pageb_page = spectranet_current_map[2 * MEMORY_PAGES_IN_4K].page_num;
   
   if( pageb_page < SPECTRANET_ROM_LENGTH / SPECTRANET_PAGE_LENGTH ) {
@@ -1005,6 +1052,7 @@ spectranet_flash_rom_write( libspectrum_word address, libspectrum_byte b )
     int flash_page = pageb_page / 4;
     /* And at what offset into that page */
     libspectrum_word flash_address = (pageb_page % 4) * SPECTRANET_PAGE_LENGTH + (address & 0xfff);
+    if( flash_am29f010_write_pending(flash_rom) ) vault_gate_invalidate();
     flash_am29f010_write( flash_rom, flash_page, flash_address, b );
     spectranet_save_flash_rom();
   }

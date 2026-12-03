@@ -23,6 +23,7 @@
 */
 
 #include "config.h"
+#include "peripherals/nic/vault_gate.h"
 
 #include "libspectrum.h"
 
@@ -226,6 +227,9 @@ z80_interrupt( void )
 
     if( z80.halted ) { PC++; z80.halted = 0; }
     
+#if defined(BUILD_SPECTRANET) && !defined(CORETEST)
+    vault_gate_exit();
+#endif
     IFF1=IFF2=0;
     R++; rzx_instructions_offset--;
 
@@ -280,6 +284,9 @@ z80_nmi( libspectrum_dword ts, int type, void *user_data )
 
   if( z80.halted ) { PC++; z80.halted = 0; }
 
+#if defined(BUILD_SPECTRANET) && !defined(CORETEST)
+    vault_gate_exit();
+#endif
   IFF1 = 0;
   R++; tstates += 5;
 

@@ -6,7 +6,8 @@
  * emulation thread submits and collects jobs. */
 #define CONTROLLER_JOB_BACKGROUND 2u
 #define CONTROLLER_JOB_XFS 3u
-#define CONTROLLER_JOB_COUNT 4u
+#define CONTROLLER_JOB_VAULT 4u
+#define CONTROLLER_JOB_COUNT 5u
 /**
  * Submit execute(request) on channel in [0, CONTROLLER_JOB_COUNT).
  * Call from the emulation thread. The request pointer is borrowed, not copied;

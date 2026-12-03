@@ -3,7 +3,7 @@
 #include "../../fs/xfs.h"
 #include "../../fs/xfs_engines.h"
 #include "../../spectranet.h"
-#include "../spectranext.h"
+#include "../spectranext_controller.h"
 #include "parson.h"
 
 #include <stdint.h>

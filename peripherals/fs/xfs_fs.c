@@ -65,6 +65,21 @@ static int16_t xfs_error_from_win32(DWORD error)
 }
 #endif
 
+#if defined(SPECTRANEXT_VAULT_TRUST_HEADER) && !defined(WIN32)
+#include "vault_guest_path.h"
+#define guest_rmdir(path) guest_unlink(path, AT_REMOVEDIR)
+#define guest_remove(path) guest_unlink(path, 0)
+#else
+#define guest_open open
+#define guest_opendir opendir
+#define guest_mkdir mkdir
+#define guest_rename rename
+#define guest_rmdir rmdir
+#define guest_remove unlink
+#define guest_chdir chdir
+#define guest_stat stat
+#endif
+
 // Helper function to build a full path
 // Caller-owned storage permits background copies alongside Z80 file reads.
 static void build_path(const char* path, char full_path[PATH_MAX])
@@ -252,7 +267,7 @@ static int16_t fs_open(const struct xfs_engine_mount_t* engine, struct xfs_handl
         return XFS_ERR_NOMEM;
     }
     
-    file_handle->fd = open(full_path, open_flags, 0644);
+    file_handle->fd = guest_open(full_path, open_flags, 0644);
     
     if (file_handle->fd < 0) {
         XFS_DEBUG("fs: open failed: %s\n", strerror(errno));
@@ -419,7 +434,7 @@ static int16_t fs_opendir(const struct xfs_engine_mount_t* engine, struct xfs_ha
      * allocator value through fs_telldir() and makes overlay reject entries. */
     dir_handle->position = 0;
     
-    dir_handle->dir = opendir(full_path);
+    dir_handle->dir = guest_opendir(full_path);
     
     if (dir_handle->dir == NULL) {
         XFS_DEBUG("fs: opendir %s failed: %s\n", full_path, strerror(errno));
@@ -484,7 +499,7 @@ static int16_t fs_readdir(const struct xfs_engine_mount_t* engine, struct xfs_ha
     char full_path[PATH_MAX];
     snprintf(full_path, sizeof(full_path), "%s/%s", dir_handle->path, entry->d_name);
     struct stat st;
-    if (stat(full_path, &st) == 0)
+    if (guest_stat(full_path, &st) == 0)
     {
         info->atime = (uint32_t)st.st_atime;
         info->mtime = (uint32_t)st.st_mtime;
@@ -572,7 +587,7 @@ static int16_t fs_stat(const struct xfs_engine_mount_t* engine, const char* path
     char full_path[PATH_MAX];
     build_path(path, full_path);
     struct stat st;
-    int ret = stat(full_path, &st);
+    int ret = guest_stat(full_path, &st);
     
     if (ret != 0) {
         XFS_DEBUG("fs: stat failed: %s\n", strerror(errno));
@@ -621,7 +636,7 @@ static int16_t fs_unlink(const struct xfs_engine_mount_t* engine, const char* pa
 {
     char full_path[PATH_MAX];
     build_path(path, full_path);
-    int ret = unlink(full_path);
+    int ret = guest_remove(full_path);
     
     if (ret != 0) {
         XFS_DEBUG("fs: unlink failed: %s\n", strerror(errno));
@@ -637,7 +652,7 @@ static int16_t fs_mkdir(const struct xfs_engine_mount_t* engine, const char* pat
 {
     char full_path[PATH_MAX];
     build_path(path, full_path);
-    int ret = mkdir(full_path, 0755);
+    int ret = guest_mkdir(full_path, 0755);
     
     if (ret != 0) {
         XFS_DEBUG("fs: mkdir failed: %s\n", strerror(errno));
@@ -653,7 +668,7 @@ static int16_t fs_rmdir(const struct xfs_engine_mount_t* engine, const char* pat
 {
     char full_path[PATH_MAX];
     build_path(path, full_path);
-    int ret = rmdir(full_path);
+    int ret = guest_rmdir(full_path);
     
     if (ret != 0) {
         XFS_DEBUG("fs: rmdir failed: %s\n", strerror(errno));
@@ -670,7 +685,7 @@ static int16_t fs_chdir(const struct xfs_engine_mount_t* engine, const char* pat
     char full_path[PATH_MAX];
     build_path(path, full_path);
     struct stat st;
-    int err = stat(full_path, &st);
+    int err = guest_stat(full_path, &st);
     
     if (err != 0 || !S_ISDIR(st.st_mode))
     {
@@ -679,7 +694,7 @@ static int16_t fs_chdir(const struct xfs_engine_mount_t* engine, const char* pat
     }
     
     // For FUSE, we can actually change directory
-    if (chdir(full_path) != 0)
+    if (guest_chdir(full_path) != 0)
     {
         XFS_DEBUG("fs: chdir failed: %s\n", strerror(errno));
         return xfs_error_from_errno(errno);
@@ -723,7 +738,7 @@ static int16_t fs_rename(const struct xfs_engine_mount_t* engine, const char* ol
         return xfs_error_from_win32(error);
     }
 #else
-    if (rename(full_old_path, full_new_path) != 0) {
+    if (guest_rename(full_old_path, full_new_path) != 0) {
         XFS_DEBUG("fs: rename failed: %s\n", strerror(errno));
         return xfs_error_from_errno(errno);
     }

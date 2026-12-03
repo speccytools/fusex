@@ -23,6 +23,10 @@
 */
 
 #include "config.h"
+#ifdef BUILD_SPECTRANET
+#include "peripherals/nic/vault_gate.h"
+#include "keyboard.h"
+#endif
 #ifdef ENABLE_AUTOMATION
 #include "automation/automation.h"
 #endif
@@ -320,6 +324,13 @@ readport_internal( libspectrum_word port )
   /* Trigger the debugger if wanted */
   if( debugger_mode != DEBUGGER_MODE_INACTIVE )
     debugger_check( DEBUGGER_BREAKPOINT_TYPE_PORT_READ, port );
+
+#ifdef BUILD_SPECTRANET
+  /* The vault reads only the host keyboard matrix. Other peripherals,
+     the phantom typist and recorded input cannot contribute a Y or N. */
+  if( (port & 0xff) == 0xfe && vault_gate_private() )
+    return keyboard_read_physical( port >> 8 );
+#endif
 
   /* If we're doing RZX playback, get a byte from the RZX file */
   if( rzx_playback ) {

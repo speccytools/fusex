@@ -81,6 +81,7 @@ static int gs_z80_interrupt( void );
    cycle, the _internal forms are the untimed accessors used for the M1
    fetch. */
 #define readbyte(address)             gs_z80_readbyte_timed( address )
+#define fetch_m1_opcode(address)      gs_z80_readbyte( address )
 #define readbyte_internal(address)    gs_z80_readbyte( address )
 #define writebyte(address,b)          gs_z80_writebyte_timed( (address), (b) )
 #define writebyte_internal(address,b) gs_z80_writebyte( (address), (b) )

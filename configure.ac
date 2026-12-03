@@ -983,6 +983,15 @@ fi
 AM_CONDITIONAL(BUILD_SPECTRANET, test "$build_spectranet" = yes)
 AM_CONDITIONAL(HAVE_PTHREAD, test "$pthread" = yes)
 
+AC_ARG_WITH([vault-trust-header],
+  [AS_HELP_STRING([--with-vault-trust-header=FILE], [pin the public key for signed page-B vault modules])],
+  [AS_IF([test "x$withval" != xno], [
+    AS_IF([test ! -f "$withval"], [AC_MSG_ERROR([vault trust header does not exist])])
+    vault_header_dir=$(cd "$(dirname "$withval")" && pwd -P)
+    vault_header="$vault_header_dir/$(basename "$withval")"
+    AC_DEFINE_UNQUOTED([SPECTRANEXT_VAULT_TRUST_HEADER], ["$vault_header"], [Pinned vault public-key header])
+  ])])
+
 MBEDTLS_CFLAGS=
 MBEDTLS_LIBS=
 if test "$build_spectranet" = yes; then

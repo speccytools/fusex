@@ -5,9 +5,30 @@
 #include <stdint.h>
 #include "libspectrum.h"
 #include "memory_pages.h"
-#include "spectranext.h"
+#include "spectranext_controller_layout.h"
 
-#define SPECTRANEXT_CONTROLLER_XFS_READ_BUFFER_OFFSET 0x900u
+typedef struct spectranext_state_t
+{
+    uint8_t controller_status;
+    int8_t connection_status;
+    uint32_t ipv4_host;
+} spectranext_state_t;
+
+extern spectranext_state_t spectranext_state;
+
+#define SNX_CTRL_DEBUG(...) ((void)0)
+
+int spectranext_controller_default_mount(void);
+
+int spectranext_enginecall_dispatch(const char *input_file, const char *output_file, const char *operation);
+
+typedef struct
+{
+    char input_file[512];
+    char output_file[128];
+    char operation[256];
+    int result;
+} spectranext_enginecall_args_t;
 
 extern volatile struct spectranext_controller_t spectranext_controller;
 

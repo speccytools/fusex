@@ -369,7 +369,6 @@
 		FE2DAC7B2F32A500009AC45A /* httpc.c in Sources */ = {isa = PBXBuildFile; fileRef = FE2DAC7A2F32A500009AC45A /* httpc.c */; };
 		FE2DAC802F32AB6C009AC45A /* vfile_ext.c in Sources */ = {isa = PBXBuildFile; fileRef = FE2DAC7F2F32AB6C009AC45A /* vfile_ext.c */; };
 		FE2DAC812F32AB6C009AC45A /* vfile.c in Sources */ = {isa = PBXBuildFile; fileRef = FE2DAC7D2F32AB6C009AC45A /* vfile.c */; };
-		FE3FF185294F1220009F571F /* spectranet.rom in Resources */ = {isa = PBXBuildFile; fileRef = FE3FF184294F1220009F571F /* spectranet.rom */; };
 		FE8E3FD62FD70BD9009FDB81 /* ssh.c in Sources */ = {isa = PBXBuildFile; fileRef = FE8E3FD52FD70BD9009FDB81 /* ssh.c */; };
 		FE8E3FD82FD70FFB009FDB81 /* libssh2.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FE8E3FD72FD70FFB009FDB81 /* libssh2.framework */; };
 		FE8E3FD92FD70FFB009FDB81 /* libssh2.framework in Copy Files */ = {isa = PBXBuildFile; fileRef = FE8E3FD72FD70FFB009FDB81 /* libssh2.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -428,6 +427,12 @@
 		D19300010000000000000034 /* monotonic.c in Sources */ = {isa = PBXBuildFile; fileRef = D19300010000000000000033 /* monotonic.c */; };
 		D19300010000000000000036 /* file.c in Sources */ = {isa = PBXBuildFile; fileRef = D19300010000000000000035 /* file.c */; };
 		FE9A0101301F000000000011 /* controller_job.c in Sources */ = {isa = PBXBuildFile; fileRef = FE9A0102301F000000000011 /* controller_job.c */; };
+		FE9A010130A1000000000000 /* vault_gate.c in Sources */ = {isa = PBXBuildFile; fileRef = FE9A010230A1000000000000 /* vault_gate.c */; };
+		FE9A010130A1000000000001 /* vault_host.c in Sources */ = {isa = PBXBuildFile; fileRef = FE9A010230A1000000000001 /* vault_host.c */; };
+		FE9A010130A1000000000002 /* key_vault.c in Sources */ = {isa = PBXBuildFile; fileRef = FE9A010230A1000000000002 /* key_vault.c */; };
+		FE9A010130A1000000000003 /* vault_session.c in Sources */ = {isa = PBXBuildFile; fileRef = FE9A010230A1000000000003 /* vault_session.c */; };
+		FE9A010130A1000000000004 /* monocypher.c in Sources */ = {isa = PBXBuildFile; fileRef = FE9A010230A1000000000004 /* monocypher.c */; };
+		FE9A010130A1000000000005 /* monocypher-ed25519.c in Sources */ = {isa = PBXBuildFile; fileRef = FE9A010230A1000000000005 /* monocypher-ed25519.c */; };
 		661C7A88414893A413390196 /* match.c in Sources */ = {isa = PBXBuildFile; fileRef = 7E93F9AA0F1BCDF3EFCCE9BB /* match.c */; settings = {COMPILER_FLAGS = "-std=gnu11"; }; };
 		8D95F654FC053B6B7C06CD22 /* match_compat.c in Sources */ = {isa = PBXBuildFile; fileRef = 8AEEC1EF46688F9049B71CBC /* match_compat.c */; settings = {COMPILER_FLAGS = "-std=gnu11"; }; };
 		3FC5C7DD49A03F4B69319C62 /* stun.c in Sources */ = {isa = PBXBuildFile; fileRef = CC9DF714B0D64E53BFF488E8 /* stun.c */; settings = {COMPILER_FLAGS = "-std=gnu11"; }; };
@@ -1161,6 +1166,12 @@
 		D19300010000000000000033 /* monotonic.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = monotonic.c; path = monotonic.c; sourceTree = "<group>"; };
 		D19300010000000000000035 /* file.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = file.c; path = file.c; sourceTree = "<group>"; };
 		FE9A0102301F000000000011 /* controller_job.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = controller_job.c; sourceTree = "<group>"; };
+		FE9A010230A1000000000000 /* vault_gate.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "vault_gate.c"; sourceTree = "<group>"; };
+		FE9A010230A1000000000001 /* vault_host.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "vault_host.c"; sourceTree = "<group>"; };
+		FE9A010230A1000000000002 /* key_vault.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "vault/key_vault.c"; sourceTree = "<group>"; };
+		FE9A010230A1000000000003 /* vault_session.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "vault/vault_session.c"; sourceTree = "<group>"; };
+		FE9A010230A1000000000004 /* monocypher.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "vault/vendor/monocypher.c"; sourceTree = "<group>"; };
+		FE9A010230A1000000000005 /* monocypher-ed25519.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "vault/vendor/monocypher-ed25519.c"; sourceTree = "<group>"; };
 		FE9A0102301F000000000012 /* controller_job.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = controller_job.h; sourceTree = "<group>"; };
 		7E93F9AA0F1BCDF3EFCCE9BB /* match.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "../peripherals/nic/match.c"; sourceTree = SOURCE_ROOT; };
 		284FA2C84FD9139D60FB97E1 /* match.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "../peripherals/nic/match.h"; sourceTree = SOURCE_ROOT; };
@@ -1950,6 +1961,12 @@
 				FEC02C9E2EEF65D6008277BA /* spectranext_controller.h */,
 				FEC02C9C2EEF65D5008277BA /* spectranext_controller.c */,
 				FE9A0102301F000000000011 /* controller_job.c */,
+				FE9A010230A1000000000000 /* vault_gate.c */,
+				FE9A010230A1000000000001 /* vault_host.c */,
+				FE9A010230A1000000000002 /* key_vault.c */,
+				FE9A010230A1000000000003 /* vault_session.c */,
+				FE9A010230A1000000000004 /* monocypher.c */,
+				FE9A010230A1000000000005 /* monocypher-ed25519.c */,
 				FE9A0102301F000000000012 /* controller_job.h */,
 			);
 			path = nic;
@@ -2275,6 +2292,7 @@
 				B61F459209121DF100C8096C /* Copy Files */,
 				B61F45A109121DF100C8096C /* Copy Files */,
 				B61F45FE09121DF100C8096C /* Resources */,
+				FE9A010330A1000000000000 /* Package Spectranet ROM */,
 				FE1B00130001000000000008 /* Copy man page */,
 				B61F463809121DF100C8096C /* Sources */,
 				B61F469909121DF100C8096C /* Frameworks */,
@@ -2408,7 +2426,6 @@
 				B61F463109121DF100C8096C /* tzx.icns in Resources */,
 				B61F463209121DF100C8096C /* z80.icns in Resources */,
 				B6F0481B0952B5FD006D8005 /* zxs.icns in Resources */,
-				FE3FF185294F1220009F571F /* spectranet.rom in Resources */,
 				B639B7D10A6BB45600927E24 /* raw.icns in Resources */,
 				B6CADD690C48E188004BA954 /* cassette_green.png in Resources */,
 				B6CADD6A0C48E188004BA954 /* cassette_red.png in Resources */,
@@ -2469,6 +2486,25 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+        FE9A010330A1000000000000 /* Package Spectranet ROM */ = {
+            isa = PBXShellScriptBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            inputPaths = (
+                "$(SRCROOT)/package-spectranet-rom.py",
+                "$(SRCROOT)/../roms/spectranet.rom",
+                "$(SRCROOT)/../roms/vault-development/vault.bin",
+                "$(SRCROOT)/../roms/vault-development/spxvault.sig",
+                "$(SRCROOT)/../roms/vault-development/spectranext-settings.bin",
+            );
+            name = "Package Spectranet ROM";
+            outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/spectranet.rom",);
+            alwaysOutOfDate = 1;
+            runOnlyForDeploymentPostprocessing = 0;
+            shellPath = /bin/sh;
+            shellScript = "python3 \"$SRCROOT/package-spectranet-rom.py\" \"$CONFIGURATION\" \"$SRCROOT/../roms/spectranet.rom\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"";
+        };
+
 		B61F459109121DF100C8096C /* ShellScript */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -2737,6 +2773,12 @@
 				FE9443BD2F881C540059A578 /* lexer.c in Sources */,
 				FE9443BE2F881C540059A578 /* engine_fs.c in Sources */,
 				FE9A0101301F000000000011 /* controller_job.c in Sources */,
+				FE9A010130A1000000000000 /* vault_gate.c in Sources */,
+				FE9A010130A1000000000001 /* vault_host.c in Sources */,
+				FE9A010130A1000000000002 /* key_vault.c in Sources */,
+				FE9A010130A1000000000003 /* vault_session.c in Sources */,
+				FE9A010130A1000000000004 /* monocypher.c in Sources */,
+				FE9A010130A1000000000005 /* monocypher-ed25519.c in Sources */,
 				FE9443FA2F881C540059A578 /* cp.c in Sources */,
 				A117C0012026111500000001 /* image.c in Sources */,
 				A117C0012026111500000004 /* zip.c in Sources */,
@@ -2964,6 +3006,7 @@
 				LIBRARY_SEARCH_PATHS = .;
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
 				MARKETING_VERSION = "1.10.2-fusex-0.1";
+				GCC_PREPROCESSOR_DEFINITIONS = ("$(inherited)", "FUSEX_DEVELOPMENT_VAULT=1",);
 				OTHER_CFLAGS = "";
 				OTHER_CODE_SIGN_FLAGS = "";
 				OTHER_LDFLAGS = (
