@@ -855,7 +855,7 @@ static int16_t https_open(const struct xfs_engine_mount_t* engine, struct xfs_ha
     if(!mount_data || !mount_data->url[0])return XFS_ERR_IO;
     int mode=flags&3;
     if(mode!=XFS_O_RDONLY && mode!=XFS_O_WRONLY && mode!=XFS_O_RDWR)return XFS_ERR_INVAL;
-    if(flags & (XFS_O_APPEND|XFS_O_EXCL))return XFS_ERR_INVAL;
+    if (flags & (XFS_O_APPEND|XFS_O_EXCL)) return XFS_ERR_INVAL;
     char url[512];
     if(build_https_url(mount_data->url,path,url,sizeof url))return XFS_ERR_INVAL;
     struct xfs_handle_https_file_t* file=xfs_https_calloc(1,sizeof *file);

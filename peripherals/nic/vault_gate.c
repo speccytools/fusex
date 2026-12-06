@@ -50,6 +50,7 @@ static spectranext_workspace_t *workspace(unsigned ch) {
 /* Only the signed command path can open a request. The UI can complete that
  * request, but cannot select its destination, channel or vault record. */
 static vault_input_open_fn open_input;
+static vault_qr_open_fn open_qr;
 static vault_input_close_fn close_input;
 static pthread_mutex_t input_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t next_input_id, active_input; /* emulation-thread only */
@@ -63,7 +64,14 @@ static struct {
 } input;
 
 void vault_gate_set_input_ui(vault_input_open_fn open, vault_input_close_fn close) {
+    open_qr = NULL;
     open_input = open;
+    close_input = close;
+}
+
+void vault_gate_set_qr_input_ui(vault_qr_open_fn open, vault_input_close_fn close) {
+    open_input = NULL;
+    open_qr = open;
     close_input = close;
 }
 
@@ -95,7 +103,7 @@ static void retire_input(void) {
 
 static bool begin_input(unsigned ch, spectranext_workspace_t *ws) {
     unsigned capacity = ws->vault_read_key.in.capacity;
-    if (!open_input || !close_input || !capacity || active_input) return false;
+    if ((!open_input && !open_qr) || !close_input || !capacity || active_input) return false;
     const char *description = (const char *)window.bytes + SPECTRANEXT_VAULT_DESCRIPTION_OFFSET;
     if (!memchr(description, 0, SPECTRANEXT_VAULT_DESCRIPTION_MAX + 1)) return false;
     if (capacity > sizeof(input.value)) capacity = sizeof(input.value);
@@ -111,7 +119,16 @@ static bool begin_input(unsigned ch, spectranext_workspace_t *ws) {
     input.expires = time(NULL) + 300;
     pthread_mutex_unlock(&input_lock);
     *status_register(ch) = SPECTRANEXT_CONTROLLER_STATUS_BUSY;
-    open_input(active_input, ws->vault_read_key.in.name, description, capacity);
+    if (open_qr) {
+        if (!open_qr(active_input, ws->vault_read_key.in.name, description, capacity,
+                     window.bytes + SPECTRANEXT_VAULT_QR_OFFSET)) {
+            retire_input();
+            return false;
+        }
+        window.bytes[SPECTRANEXT_VAULT_QR_READY_OFFSET] = 1;
+    } else {
+        open_input(active_input, ws->vault_read_key.in.name, description, capacity);
+    }
     return true;
 }
 
@@ -232,7 +249,7 @@ uint8_t vault_gate_read(unsigned offset) {
     if (offset == SPECTRANEXT_VAULT_ABI_OFFSET) return SPECTRANEXT_VAULT_ABI_VERSION;
     if (offset == SPECTRANEXT_VAULT_APPROVAL_OFFSET) return SPECTRANEXT_VAULT_APPROVAL_PENDING;
     if (offset == SPECTRANEXT_VAULT_INPUT_MODE_OFFSET)
-        return open_input ? SPECTRANEXT_VAULT_INPUT_NATIVE : 0;
+        return open_qr ? SPECTRANEXT_VAULT_INPUT_QR : open_input ? SPECTRANEXT_VAULT_INPUT_NATIVE : 0;
     int ch = data_channel(offset);
     if (ch >= 0) {
         if (vault_is_armed(&session, ch) &&
