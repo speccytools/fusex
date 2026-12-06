@@ -113,6 +113,16 @@ static char* xfs_mount_identity_create(const char* const fields[5])
     return identity;
 }
 
+static void xfs_mount_identity_free(char* identity)
+{
+    if (!identity) return;
+    char* password = identity;
+    for (unsigned i = 0; i < 4; ++i) password += strlen(password) + 1;
+    volatile char* secret = password;
+    while (*secret) *secret++ = 0;
+    xfs_extra_ram_free(identity);
+}
+
 static int16_t xfs_resolve_path(const struct xfs_engine_mount_t* mount, const char* path,
     char* out, const size_t out_size)
 {
@@ -219,6 +229,17 @@ void xfs_handle_mount(volatile struct xfs_registers_t* registers)
     const int mount_point = registers->mount_point;
     const char* const fields[5] = {protocol, hostname, path, username, password};
 
+    if (!memchr(protocol, 0, sizeof registers->arguments.mount.protocol) ||
+        !memchr(hostname, 0, sizeof registers->arguments.mount.hostname) ||
+        !memchr(path, 0, sizeof registers->arguments.mount.path) ||
+        !memchr(username, 0, sizeof registers->arguments.mount.username) ||
+        !memchr(password, 0, sizeof registers->arguments.mount.password))
+    {
+        registers->result = XFS_ERR_INVAL;
+        registers->status = XFS_STATUS_ERROR;
+        return;
+    }
+
     if (mount_point < 0 || mount_point >= 4)
     {
         XFS_DEBUG("xfs: mount failed: invalid mount_point=%d\n", mount_point);
@@ -301,7 +322,7 @@ void xfs_handle_mount(volatile struct xfs_registers_t* registers)
         &xfs_mounted_engines[mount_point]);
     if (mount_result != XFS_ERR_OK)
     {
-        xfs_extra_ram_free(identity);
+        xfs_mount_identity_free(identity);
         XFS_DEBUG("xfs: mount failed: result=%d mount_point=%d\n", mount_result, mount_point);
         registers->result = mount_result;
         registers->status = XFS_STATUS_ERROR;
@@ -358,7 +379,7 @@ void xfs_handle_umount(volatile struct xfs_registers_t* registers)
 
     if (xfs_mounted_engines[mount_point].engine == NULL)
     {
-        xfs_extra_ram_free(xfs_mount_identities[mount_point]);
+        xfs_mount_identity_free(xfs_mount_identities[mount_point]);
         xfs_mount_identities[mount_point] = NULL;
         XFS_DEBUG("xfs: umount mount_point=%d (already idle)\n", mount_point);
         registers->result = 0;
@@ -374,7 +395,7 @@ void xfs_handle_umount(volatile struct xfs_registers_t* registers)
     xfs_mounted_engines[mount_point].engine = NULL;
     xfs_mounted_engines[mount_point].mount_data = NULL;
     xfs_mounted_engines[mount_point].cwd = NULL;
-    xfs_extra_ram_free(xfs_mount_identities[mount_point]);
+    xfs_mount_identity_free(xfs_mount_identities[mount_point]);
     xfs_mount_identities[mount_point] = NULL;
 
     XFS_DEBUG("xfs: umount success mount_point=%d\n", mount_point);
@@ -1404,7 +1425,7 @@ void xfs_free(void)
         }
         xfs_mounted_engines[mount_point].mount_data = NULL;
         xfs_mounted_engines[mount_point].cwd = NULL;
-        xfs_extra_ram_free(xfs_mount_identities[mount_point]);
+        xfs_mount_identity_free(xfs_mount_identities[mount_point]);
         xfs_mount_identities[mount_point] = NULL;
     }
     

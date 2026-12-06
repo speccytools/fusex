@@ -588,8 +588,6 @@ static int16_t https_fetch_and_parse_index(const struct xfs_engine_mount_t* engi
 static int16_t https_mount(const struct xfs_engine_t* engine, const char* hostname, const char* path,
     const char* username, const char* password, struct xfs_engine_mount_t* out_mount)
 {
-    (void)username;
-    (void)password;
     XFS_DEBUG("https: mount hostname='%s' path='%s'\n", hostname ? hostname : "(null)", path ? path : "(null)");
     
     if (!hostname || !engine || !path)
@@ -683,6 +681,16 @@ static int16_t https_mount(const struct xfs_engine_t* engine, const char* hostna
 
     mount_data->cookies=http_cookie_new(hostname);
     if(!mount_data->cookies){http_cookie_release(mount_data->cookies);xfs_https_free(mount_data);return XFS_ERR_NOMEM;}
+
+    if ((username && *username) || (password && *password)) {
+        int auth = strcmp(scheme, "https") || !username || !password ? -1 :
+            http_mount_authorize(mount_data->cookies, hostname, username, password);
+        if (auth) {
+            http_cookie_release(mount_data->cookies);
+            xfs_https_free(mount_data);
+            return auth == -2 ? XFS_ERR_NOMEM : XFS_ERR_INVAL;
+        }
+    }
 
     // Temporarily set mount_data so we can use fetch functions
     out_mount->mount_data = mount_data;

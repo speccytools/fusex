@@ -69,7 +69,11 @@ static bool request_pending;
 
 static void execute_request(void *request)
 {
-    xfs_handle_command(request);
+    struct xfs_registers_t *regs = request;
+    uint8_t command = regs->command;
+    xfs_handle_command(regs);
+    if (command == XFS_CMD_MOUNT)
+        memset(regs->arguments.mount.password, 0, sizeof regs->arguments.mount.password);
 }
 
 static void collect_request(void)
@@ -119,7 +123,8 @@ void xfs_write( memory_page *page GCC_UNUSED, libspectrum_word address, libspect
     /* The in-flight request owns arguments and transfer data, but the ROM
      * must still be allowed to use its page/scratch/module storage. */
     if (request_pending && (offset < 5 || offset == 6 ||
-        (offset >= 8 && offset < 0x208) || (offset >= 0x300 && offset < 0x700))) return;
+        (offset >= offsetof(struct xfs_registers_t, arguments) && offset < offsetof(struct xfs_registers_t, tmp)) ||
+        (offset >= offsetof(struct xfs_registers_t, workspace) && offset < offsetof(struct xfs_registers_t, module_space)))) return;
     registers[offset] = b;
     
     if (offset == 0 && b)

@@ -648,6 +648,17 @@ static int httpc_request_send_header(httpc_t *h, httpc_buffer_t *b0, int op) {
 	}
 	if (httpc_buffer_add_string(h, b0, "Accept-Encoding: identity\r\n") < 0)
 		goto fail;
+    const struct http_cookie_jar *session = h->os->cookies;
+    if (session && session->authorization && h->use_ssl &&
+        session->authorization_port == h->port && !strcasecmp(session->origin, h->domain)) {
+        if (h->userpass) return fatal(h, "conflicting authorization");
+        for (int i = 0; i < h->os->argc; ++i)
+            if (!strncasecmp(h->os->argv[i], "Authorization:", 14))
+                return fatal(h, "conflicting authorization");
+        if (httpc_buffer_add_string(h, b0, "Authorization: ") < 0 ||
+            httpc_buffer_add_string(h, b0, session->authorization) < 0 ||
+            httpc_buffer_add_string(h, b0, "\r\n") < 0) goto fail;
+    }
 	if (h->userpass) {
 		const size_t upl = strlen(h->userpass);
 		if (httpc_buffer_add_string(h, b0, "Authorization: Basic ") < 0)

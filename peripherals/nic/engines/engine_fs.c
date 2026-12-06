@@ -63,6 +63,8 @@ int engine_fs_open_read(int mount_index, const char *path, struct xfs_handle_t *
     h->type = XFS_HANDLE_TYPE_FILE;
 
     const int16_t e = m->engine->open(m, h, path, XFS_O_RDONLY);
+    if (e == -401 || e == -403)
+        return ENGINE_FS_ACCESS;
     if (e != XFS_ERR_OK)
         return e == -429 ? ENGINE_FS_RATE_LIMIT : -1;
 
@@ -127,6 +129,7 @@ int engine_fs_read_entire(struct xfs_engine_mount_t *mnt, struct xfs_handle_t *h
         size_t requested = max_payload - used;
         if (requested > 65535u) requested = 65535u;
         const int32_t n = mnt->engine->read(mnt, h, buf + used, (uint32_t)requested);
+        if (n == -401 || n == -403) return ENGINE_FS_ACCESS;
         if (n < 0) return n == -429 ? ENGINE_FS_RATE_LIMIT : -1;
         if (n == 0) break;
         used += (size_t)n;

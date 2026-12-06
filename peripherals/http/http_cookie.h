@@ -28,6 +28,9 @@ struct http_cookie_jar {
     void (*transport_cleanup)(struct http_cookie_jar *);
     unsigned long clock;
     char origin[128];
+    /* Mount session authorization is restricted to this TLS host and port. */
+    unsigned authorization_port;
+    char *authorization;
     struct http_cookie entries[HTTP_COOKIE_SLOTS];
 };
 static inline void http_cookie_lower(char *s) {
@@ -44,6 +47,38 @@ static inline struct http_cookie_jar *http_cookie_new(const char *host) {
     memcpy(jar->origin,host,n);http_cookie_lower(jar->origin);
     return jar;
 }
+static inline int http_mount_authorize(struct http_cookie_jar *jar, const char *authority,
+                                       const char *scheme, const char *credential) {
+    size_t n = strlen(scheme), m = strlen(credential);
+    if (!n || n > 63 || !m || m > 255) return -1;
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char c = scheme[i];
+        if (c > 126 || (!isalnum(c) && !strchr("!#$%&'*+-.^_`|~", c))) return -1;
+    }
+    for (size_t i = 0; i < m; ++i)
+        if ((unsigned char)credential[i] < 32 || (unsigned char)credential[i] > 126) return -1;
+    /* Use precisely the authority understood by the HTTP client's host:port parser. */
+    const char *port = strchr(authority, ':');
+    size_t host_len = port ? (size_t)(port - authority) : strlen(authority);
+    if (!host_len || strlen(jar->origin) != host_len || strpbrk(authority, "@/\\?#")) return -1;
+    for (size_t i = 0; i < host_len; ++i)
+        if ((unsigned char)authority[i] <= 32 || (unsigned char)authority[i] >= 127) return -1;
+    unsigned number = 443;
+    if (port) {
+        number = 0;
+        while (*++port) {
+            if (*port < '0' || *port > '9') return -1;
+            number = number * 10 + (unsigned)(*port - '0');
+            if (number > 65535) return -1;
+        }
+        if (!number) return -1;
+    }
+    jar->authorization = http_cookie_alloc(n + 1 + m + 1);
+    if (!jar->authorization) return -2;
+    snprintf(jar->authorization, n + 1 + m + 1, "%s %s", scheme, credential);
+    jar->authorization_port = number;
+    return 0;
+}
 static inline void http_cookie_retain(struct http_cookie_jar *jar) {
     if (!jar) return;
     http_cookie_mutex_lock(&jar->lock);++jar->refs;http_cookie_mutex_unlock(&jar->lock);
@@ -51,7 +86,16 @@ static inline void http_cookie_retain(struct http_cookie_jar *jar) {
 static inline void http_cookie_release(struct http_cookie_jar *jar) {
     if (!jar) return;
     http_cookie_mutex_lock(&jar->lock);unsigned refs=--jar->refs;http_cookie_mutex_unlock(&jar->lock);
-    if (!refs) { if(jar->transport_cleanup)jar->transport_cleanup(jar);http_cookie_mutex_destroy(&jar->lock);http_cookie_free(jar); }
+    if (!refs) {
+        if (jar->authorization) {
+            volatile char *p = jar->authorization;
+            while (*p) *p++ = 0;
+            http_cookie_free(jar->authorization);
+        }
+        if (jar->transport_cleanup) jar->transport_cleanup(jar);
+        http_cookie_mutex_destroy(&jar->lock);
+        http_cookie_free(jar);
+    }
 }
 static inline int http_cookie_domain(const char *host,const char *domain) {
     size_t h=strlen(host),d=strlen(domain);

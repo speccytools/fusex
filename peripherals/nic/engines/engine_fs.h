@@ -5,6 +5,7 @@
 
 /* ENGINECALL has a signed-byte result: HTTP 429 is represented by -8. */
 #define ENGINE_FS_RATE_LIMIT (-8)
+#define ENGINE_FS_ACCESS (-13)
 
 struct xfs_handle_t;
 struct xfs_engine_mount_t;
