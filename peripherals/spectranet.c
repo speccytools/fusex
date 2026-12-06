@@ -456,7 +456,14 @@ void
 spectranet_map_page( int dest, int source )
 {
   int i;
-  vault_gate_exit();
+  /* The verified ROM copies the display by paging A through these three
+     banks in order. B stays pinned and every opcode fetch is still checked. */
+  int previous = spectranet_current_map[MEMORY_PAGES_IN_4K].page_num;
+  if( !( dest == 1 && vault_gate_armed() &&
+         ( ( previous == SPECTRANEXT_CONTROLLER_PAGE && source == SPECTRANET_NMI_SCREEN_FIRST ) ||
+           ( previous == SPECTRANET_NMI_SCREEN_FIRST && source == SPECTRANET_NMI_SCREEN_SECOND ) ||
+           ( previous == SPECTRANET_NMI_SCREEN_SECOND && source == SPECTRANEXT_CONTROLLER_PAGE ) ) ) )
+    vault_gate_exit();
   int w5100_page = source >= 0x40 && source < 0x48;
   int xfs_page = (source == XFS_SPECTRANET_PAGE);
   int spectranext_config_page = (source == SPECTRANEXT_CONTROLLER_PAGE);

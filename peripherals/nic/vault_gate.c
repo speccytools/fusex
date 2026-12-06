@@ -83,6 +83,8 @@ void vault_gate_fetch(bool owned, unsigned address, unsigned bank, const uint8_t
 
 bool vault_gate_tracking(void) { return session.phase != VAULT_IDLE; }
 
+bool vault_gate_armed(void) { return vault_is_armed(&session, 0); }
+
 bool vault_gate_private(void) { return session.phase >= VAULT_CONTAINED; }
 
 static void verify(void *unused) {
