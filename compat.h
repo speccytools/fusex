@@ -161,6 +161,7 @@ int compat_get_tap( const char *interface_name );
 
 #ifdef WIN32
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #define COMPAT_ENOTCONN WSAENOTCONN
 #define COMPAT_EWOULDBLOCK WSAEWOULDBLOCK
 #define COMPAT_EINPROGRESS WSAEINPROGRESS
@@ -172,6 +173,8 @@ typedef SOCKADDR compat_sockaddr;
    to feed the below compat_ declarations  */
 typedef int compat_socket_t;
 #else  /* #ifndef WIN32 && GEKKO */
+#include <arpa/inet.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <netinet/tcp.h>
 #include <netdb.h>

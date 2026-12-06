@@ -1221,7 +1221,7 @@ case "$host_os" in
 esac
 AM_CONDITIONAL(COMPAT_DARWIN, test "$compat_darwin" = yes)
 
-AC_SUBST([VAULT_MAC_LIBS], ["-framework Security -framework CoreFoundation"])
+AC_SUBST([DARWIN_SECURITY_LIBS], ["-framework Security -framework CoreFoundation"])
 have_vault_secret_service=no
 AS_IF([test "$COMPAT_OSNAME" = linux && test "$build_spectranet" = yes], [
   PKG_CHECK_MODULES([VAULT_SECRET], [libsecret-1 >= 0.18],

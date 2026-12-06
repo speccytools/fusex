@@ -6,20 +6,6 @@
 #include <stdlib.h>
 #include <time.h>
 
-#ifdef __APPLE__
-#include <stdlib.h> /* For arc4random_buf */
-#elif defined WIN32
-#include <windows.h>
-#include <ntsecapi.h> /* SystemFunction036 / RtlGenRandom */
-#else
-#include <sys/random.h>
-#endif
-
-#ifndef WIN32
-#include <sys/select.h>
-#include <sys/socket.h>
-#endif
-
 #include "mbedtls_config.h"
 
 #include <mbedtls/ssl.h>
@@ -83,26 +69,42 @@ tls_bio_write( void *ctx, const unsigned char *buf, size_t len )
   return (int)ret;
 }
 
-/* Platform RNG function using system random number generator */
-static int
-tls_rng( void *ctx, unsigned char *buf, size_t len )
+/* mbedTLS 2.28 checks DNS names. For an IP literal require an exact iPAddress
+ * SAN on the leaf. All chain, validity and signature checks remain in force. */
+static int verify_ip( void *ctx, mbedtls_x509_crt *cert, int depth, uint32_t *flags )
 {
-  (void)ctx; /* Unused */
-  
-#ifdef __APPLE__
-  /* Use macOS arc4random_buf - no framework linking required */
-  arc4random_buf( buf, len );
-#elif defined WIN32
-  if( !SystemFunction036( buf, (ULONG)len ) )
-    return -1;
-#else
-  /* Use Linux getrandom() */
-  ssize_t ret = getrandom( buf, len, 0 );
-  if( ret < 0 || (size_t)ret != len )
-    return -1; /* RNG failure */
-#endif
-  
+  const tls_socket_t *tls = ctx;
+  if( depth != 0 ) return 0;
+  *flags |= MBEDTLS_X509_BADCERT_CN_MISMATCH;
+  for( const mbedtls_x509_sequence *san = &cert->subject_alt_names; san; san = san->next ) {
+    if( san->buf.tag == (MBEDTLS_ASN1_CONTEXT_SPECIFIC | 7) &&
+        san->buf.len == tls->ip_length && !memcmp( san->buf.p, tls->ip, tls->ip_length ) ) {
+      *flags &= ~MBEDTLS_X509_BADCERT_CN_MISMATCH;
+      break;
+    }
+  }
   return 0;
+}
+
+static int configure_peer_verification( tls_socket_t *tls, const char *hostname )
+{
+  const char *path = getenv( "SSL_CERT_FILE" );
+  /* VERIFY_REQUIRED needs a chain object even when the OS supplies the roots. */
+  mbedtls_ssl_conf_ca_chain( &tls->conf, &tls->trust.roots, NULL );
+  mbedtls_ssl_conf_authmode( &tls->conf, MBEDTLS_SSL_VERIFY_REQUIRED );
+  if( path && *path ) {
+    if( mbedtls_x509_crt_parse_file( &tls->trust.roots, path ) < 0 ||
+        !tls->trust.roots.raw.p ) return 0;
+  } else if( !compat_tls_set_system_trust( &tls->trust, &tls->conf, hostname ) ) {
+    return 0;
+  }
+  /* Native verifiers handle IP literals as part of their server policy. */
+  if( !tls->trust.roots.raw.p ) return 1;
+  if( inet_pton( AF_INET, hostname, tls->ip ) == 1 ) tls->ip_length = 4;
+  else if( inet_pton( AF_INET6, hostname, tls->ip ) == 1 ) tls->ip_length = 16;
+  else tls->ip_length = 0;
+  if( tls->ip_length ) mbedtls_ssl_conf_verify( &tls->conf, verify_ip, tls );
+  return 1;
 }
 
 tls_socket_t*
@@ -116,6 +118,7 @@ tls_socket_alloc( compat_socket_t fd, const char *hostname )
   int ret;
   tls_socket_t *tls;
 
+  if( !hostname || !*hostname ) return NULL;
   tls = libspectrum_new( tls_socket_t, 1 );
   if( !tls )
     return NULL;
@@ -123,7 +126,9 @@ tls_socket_alloc( compat_socket_t fd, const char *hostname )
   tls->fd = fd;
   tls->handshake_complete = 0;
   tls->has_pending_data = 0;
+  tls->trust.native = NULL;
 
+  mbedtls_x509_crt_init( &tls->trust.roots );
   mbedtls_ssl_init( &tls->ssl );
   mbedtls_ssl_config_init( &tls->conf );
 
@@ -138,12 +143,17 @@ tls_socket_alloc( compat_socket_t fd, const char *hostname )
     return NULL;
   }
 
-  /* Certificate verification remains disabled until a system or Mozilla
-   * trust store is integrated. */
-  mbedtls_ssl_conf_authmode( &tls->conf, MBEDTLS_SSL_VERIFY_NONE );
+#ifndef MBEDTLS_HAVE_TIME_DATE
+#error "TLS requires certificate validity date checks"
+#endif
+  if( !configure_peer_verification( tls, hostname ) ) {
+    ui_error( UI_ERROR_ERROR, "tls: cannot configure certificate verification" );
+    tls_socket_free( tls );
+    return NULL;
+  }
 
   /* Set RNG callback using platform RNG */
-  mbedtls_ssl_conf_rng( &tls->conf, tls_rng, NULL );
+  mbedtls_ssl_conf_rng( &tls->conf, compat_tls_random, NULL );
 
   /* Set up SSL context */
   ret = mbedtls_ssl_setup( &tls->ssl, &tls->conf );
@@ -153,13 +163,9 @@ tls_socket_alloc( compat_socket_t fd, const char *hostname )
     return NULL;
   }
 
-  /* Set hostname for SNI (Server Name Indication) */
-  if( hostname && *hostname ) {
-    ret = mbedtls_ssl_set_hostname( &tls->ssl, hostname );
-    if( ret != 0 ) {
-      ui_error( UI_ERROR_ERROR, "tls: failed to set hostname for SNI: %d\n", ret );
-      /* Continue anyway - SNI is optional */
-    }
+  if( mbedtls_ssl_set_hostname( &tls->ssl, hostname ) != 0 ) {
+    tls_socket_free( tls );
+    return NULL;
   }
 
   /* Set custom BIO callbacks */
@@ -176,6 +182,8 @@ tls_socket_free( tls_socket_t *tls )
 
   mbedtls_ssl_free( &tls->ssl );
   mbedtls_ssl_config_free( &tls->conf );
+  mbedtls_x509_crt_free( &tls->trust.roots );
+  compat_tls_free_system_trust( tls->trust.native );
 
   libspectrum_free( tls );
 }

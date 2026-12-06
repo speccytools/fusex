@@ -807,7 +807,8 @@ static int httpc_parse_response_field(httpc_t *h, char *line, size_t length) {
 				for (k = fld->length; !C_isspace(line[k]) && line[k]; k++)
 					;
 				line[k] = '\0';
-				if (httpc_parse_url(h, &line[j]) < 0)
+				int was_tls = h->use_ssl;
+				if (httpc_parse_url(h, &line[j]) < 0 || (was_tls && !h->use_ssl))
 					return fatal(h, "redirect failed");
 				h->redirect = 1;
 				return info(h, "redirecting request");

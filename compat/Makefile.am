@@ -23,15 +23,16 @@
 noinst_HEADERS += compat/getopt.h compat/wait.h
 
 if BUILD_SPECTRANET
-noinst_HEADERS += compat/vault.h compat/unix/vault_native.h
+noinst_HEADERS += compat/tls.h compat/vault.h compat/unix/vault_native.h
 if COMPAT_DARWIN
-fuse_SOURCES += compat/unix/vault_profile.c compat/darwin/vault.c
-fuse_LDADD += $(VAULT_MAC_LIBS)
+fuse_SOURCES += compat/unix/vault_profile.c compat/darwin/vault.c compat/darwin/tls_backend.c
+fuse_LDADD += $(DARWIN_SECURITY_LIBS)
 else
 if COMPAT_WIN32
-fuse_SOURCES += compat/win32/vault.c
+fuse_SOURCES += compat/win32/vault.c compat/win32/tls_backend.c
 fuse_LDADD += -lcrypt32
 else
+fuse_SOURCES += compat/unix/tls_backend.c
 if HAVE_VAULT_SECRET_SERVICE
 fuse_SOURCES += compat/unix/vault_profile.c compat/linux/vault.c
 AM_CPPFLAGS += $(VAULT_SECRET_CFLAGS)
