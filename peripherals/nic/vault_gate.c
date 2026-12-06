@@ -67,10 +67,13 @@ void vault_gate_shutdown(void) {
     vault_gate_invalidate();
 }
 
-void vault_gate_prearm(void) {
+void vault_gate_prearm(unsigned bank, const uint8_t *image) {
     vault_gate_exit();
     window.regs.command = window.regs.command1 = SPECTRANEXT_CMD_REG_IDLE;
+    if (!image || bank >= 32) return;
     vault_prearm(&session);
+    session.bank = bank;
+    pinned = image;
 }
 
 void vault_gate_fetch(bool owned, unsigned address, unsigned bank, const uint8_t *image) {
@@ -84,6 +87,8 @@ void vault_gate_fetch(bool owned, unsigned address, unsigned bank, const uint8_t
 bool vault_gate_tracking(void) { return session.phase != VAULT_IDLE; }
 
 bool vault_gate_armed(void) { return vault_is_armed(&session, 0); }
+
+bool vault_gate_protects(unsigned bank) { return session.phase == VAULT_ARMED && session.bank == bank; }
 
 bool vault_gate_private(void) { return session.phase >= VAULT_CONTAINED; }
 

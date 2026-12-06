@@ -386,7 +386,7 @@ spectranet_vault_m1( libspectrum_word address )
   if( vault_gate_tracking() ) {
     memory_page *page = &memory_map_read[address >> MEMORY_PAGE_SIZE_LOGARITHM];
     bool owned = address >= 0x2000 && address < 0x3000 && spectranet_romcs_active() &&
-                 page->source == spectranet_source && page->page_num < 0x1f &&
+                 page->source == spectranet_source && page->page_num < 0x20 &&
                  page->page == spectranet_current_map[address >> MEMORY_PAGE_SIZE_LOGARITHM].page &&
                  memory_current_screen == 5 && !settings_current.writable_roms && !rzx_playback;
     vault_gate_fetch(owned, address, page->page_num, owned ? page->page - page->offset : NULL);
@@ -889,7 +889,11 @@ static void
 spectranext_compatibility_write( libspectrum_word port, libspectrum_byte data )
 {
   if( port == SPECTRANEXT_PREARM_PORT && data == SPECTRANEXT_PREARM_VALUE &&
-      !settings_current.spectranet_disable ) vault_gate_prearm();
+      !settings_current.spectranet_disable ) {
+    memory_page *page = &spectranet_current_map[2 * MEMORY_PAGES_IN_4K];
+    vault_gate_prearm(page->page_num, spectranet_romcs_active() && page->source == spectranet_source
+                                      ? page->page - page->offset : NULL);
+  }
 }
 
 static const periph_port_t spectranet_ports[] = {
@@ -1048,6 +1052,8 @@ spectranet_flash_rom_read( memory_page *page, libspectrum_word address )
 void
 spectranet_flash_rom_write( libspectrum_word address, libspectrum_byte b )
 {
+  if( address < 0x4000 && vault_gate_protects(
+        spectranet_current_map[address >> MEMORY_PAGE_SIZE_LOGARITHM].page_num ) ) return;
   /* The backing array can be reached through each flash mapping. */
   if( address < 0x4000 && spectranet_current_map[address >> MEMORY_PAGE_SIZE_LOGARITHM].page_num < 32 )
     vault_gate_invalidate();
@@ -1499,6 +1505,7 @@ int spectranet_config_get_int(uint16_t section_id, uint8_t item_id, uint16_t* va
 // Write string configuration item (modifies ROM memory - use with caution!)
 int spectranet_config_set_string(uint16_t section_id, uint8_t item_id, const char* value)
 {
+    vault_gate_invalidate();
     if (value == NULL)
     {
         return -1;
@@ -1559,6 +1566,7 @@ int spectranet_config_set_string(uint16_t section_id, uint8_t item_id, const cha
 // Write byte configuration item
 int spectranet_config_set_byte(uint16_t section_id, uint8_t item_id, uint8_t value)
 {
+    vault_gate_invalidate();
     uint8_t* memory = (uint8_t*)spectranet_config_get_memory();
     if (memory == NULL)
     {
@@ -1602,6 +1610,7 @@ int spectranet_config_set_byte(uint16_t section_id, uint8_t item_id, uint8_t val
 // Write int configuration item
 int spectranet_config_set_int(uint16_t section_id, uint8_t item_id, uint16_t value)
 {
+    vault_gate_invalidate();
     uint8_t* memory = (uint8_t*)spectranet_config_get_memory();
     if (memory == NULL)
     {
