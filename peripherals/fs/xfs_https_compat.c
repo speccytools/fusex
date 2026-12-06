@@ -77,7 +77,7 @@ static int post_receive(void* context, unsigned char* buffer, size_t size, size_
     p->used+=size;
     return 0;
 }
-int xfs_https_http_post(struct http_cookie_jar* cookies, const char* url, char** headers, int count,
+int xfs_https_http_exchange(int get, struct http_cookie_jar* cookies, const char* url, char** headers, int count,
     const unsigned char* body, size_t size, unsigned char** response,
     size_t* response_size, int discard)
 {
@@ -88,7 +88,8 @@ int xfs_https_http_post(struct http_cookie_jar* cookies, const char* url, char**
     options.open=sck_http_open_bounded;
     options.context=&p; /* Enables bounded send/receive as well as connect/TLS. */
     options.argc=count;options.argv=headers;options.receive_buffer_size=4096;
-    int rc=httpc_post_exchange(&options,url,post_send,&p,post_receive,&p);
+    int rc=get ? httpc_get_exchange(&options,url,post_receive,&p) :
+                 httpc_post_exchange(&options,url,post_send,&p,post_receive,&p);
     if(options.response>=300 && options.response<=599)rc=-options.response;
     else if(options.response>=200 && options.response<300 && discard)rc=0;
     else if(p.error)rc=p.error;

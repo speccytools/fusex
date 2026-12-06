@@ -128,6 +128,8 @@ HTTPC_API int httpc_post(httpc_options_t *a, const char *url, httpc_callback fn,
  * No redirects or automatic retries: caller owns idempotency. Return transport/
  * parser result, with HTTP status (including 4xx/5xx) separately in a->response.
  */
+/* Single-attempt GET with caller headers; never forward credentials on redirect. */
+HTTPC_API int httpc_get_exchange(httpc_options_t *a, const char *url, httpc_callback rcv, void *param);
 HTTPC_API int httpc_post_exchange(httpc_options_t *a, const char *url,
     httpc_callback snd, void *snd_param, httpc_callback rcv, void *rcv_param);
 /**

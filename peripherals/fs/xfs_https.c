@@ -19,7 +19,7 @@ struct xfs_handle_https_file_t
     http_download_t *download;
     struct http_cookie_jar *cookies;
     uint8_t live;
-    uint8_t post, sent;
+    uint8_t writable, sent;
     int16_t result;
     char* url;
     unsigned char *request, *response;
@@ -779,22 +779,29 @@ static void https_unmount(const struct xfs_engine_t* engine, struct xfs_engine_m
     mount->mount_data = NULL;
 }
 
-/* A write-open is a transaction: header lines, empty line, arbitrary body.
+/* A writable handle buffers the method line, headers, blank line and optional POST body.
  * No network side effects until an explicit read or close. Free/unmount aborts. */
-#define POST_HEADER_LIMIT 8192u
-#define POST_BODY_LIMIT (256u * 1024u)
-#define POST_HEADER_COUNT 64
-static int post_headers(struct xfs_handle_https_file_t* file, char** headers, int* count, size_t* body)
+#define REQUEST_HEADER_LIMIT 8192u
+#define REQUEST_BODY_LIMIT (256u * 1024u)
+#define REQUEST_HEADER_COUNT 64
+static int parse_request_headers(struct xfs_handle_https_file_t* file, int* get, char** headers, int* count, size_t* body)
 {
     size_t start=0;
     *count=0;
-    for(size_t i=0;i<file->request_size && i<POST_HEADER_LIMIT;i++) {
+    for(size_t i=start;i<file->request_size && i<REQUEST_HEADER_LIMIT;i++) {
         unsigned char c=file->request[i];
         if(c=='\n') {
             size_t end=i;
             if(end>start && file->request[end-1]=='\r')end--;
+            if(start==0) {
+                if(end==3 && !memcmp(file->request,"GET",3)) *get=1;
+                else if(end==4 && !memcmp(file->request,"POST",4)) *get=0;
+                else return XFS_ERR_INVAL;
+                start=i+1;
+                continue;
+            }
             if(end==start) {*body=i+1;return 0;}
-            if(*count>=POST_HEADER_COUNT)return XFS_ERR_FBIG;
+            if(*count>=REQUEST_HEADER_COUNT)return XFS_ERR_FBIG;
             unsigned char* colon=memchr(file->request+start,':',end-start);
             if(!colon || colon==file->request+start)return XFS_ERR_INVAL;
             for(unsigned char* p=file->request+start;p<colon;p++)
@@ -810,21 +817,25 @@ static int post_headers(struct xfs_handle_https_file_t* file, char** headers, in
             start=i+1;
         } else if(c==0)return XFS_ERR_INVAL;
     }
-    return file->request_size>=POST_HEADER_LIMIT?XFS_ERR_FBIG:XFS_ERR_INVAL;
+    return file->request_size>=REQUEST_HEADER_LIMIT?XFS_ERR_FBIG:XFS_ERR_INVAL;
 }
-static int post_commit(struct xfs_handle_https_file_t* file, int discard)
+static int commit_request(struct xfs_handle_https_file_t* file, int discard)
 {
     if(file->sent || file->result)return file->result;
     file->sent=1; /* Even failures are terminal: never replay POST. */
-    char* headers[POST_HEADER_COUNT+2];int count;size_t body=0;
-    int rc=post_headers(file,headers,&count,&body);
-    if(!rc && file->request_size-body>POST_BODY_LIMIT)rc=XFS_ERR_FBIG;
-    if(!rc) {
+    char* headers[REQUEST_HEADER_COUNT+2];int count;size_t body=0;
+    int get;
+    int rc=parse_request_headers(file,&get,headers,&count,&body);
+    if(!rc && file->request_size-body>REQUEST_BODY_LIMIT)rc=XFS_ERR_FBIG;
+    if(!rc && get && file->request_size!=body)rc=XFS_ERR_INVAL;
+    if(!rc && !(get && discard)) {
         char length[48];
-        snprintf(length,sizeof length,"Content-Length: %lu",(unsigned long)(file->request_size-body));
-        headers[count++]=length;
-        rc=xfs_https_http_post(file->cookies,file->url,headers,count,file->request+body,file->request_size-body,
-            &file->response,&file->response_size,discard);
+        if(!get) {
+            snprintf(length,sizeof length,"Content-Length: %lu",(unsigned long)(file->request_size-body));
+            headers[count++]=length;
+        }
+        rc=xfs_https_http_exchange(get,file->cookies,file->url,headers,count,file->request+body,
+            file->request_size-body,&file->response,&file->response_size,discard);
     }
     xfs_https_free(file->request);file->request=NULL;file->request_size=0;
     file->result=rc;
@@ -845,7 +856,7 @@ static int16_t https_open(const struct xfs_engine_mount_t* engine, struct xfs_ha
     if(mode!=XFS_O_RDONLY) {
         file->url=xfs_https_alloc(strlen(url)+1);
         if(!file->url){xfs_https_free(file);return XFS_ERR_NOMEM;}
-        strcpy(file->url,url);file->post=1;
+        strcpy(file->url,url);file->writable=1;
     } else {
         int error;
         file->download=http_downloader_open(url,&error,mount_data->cookies);
@@ -866,8 +877,8 @@ static int32_t https_read(const struct xfs_engine_mount_t* engine, struct xfs_ha
     (void)engine;
     struct xfs_handle_https_file_t* file=get_https_file_handle(handle);
     if(!file || !file->live)return XFS_ERR_BADF;
-    if(file->post) {
-        int rc=post_commit(file,0);if(rc)return rc;
+    if(file->writable) {
+        int rc=commit_request(file,0);if(rc)return rc;
         if(size>file->response_size-file->response_pos)size=file->response_size-file->response_pos;
         if(size)memcpy(buffer,file->response+file->response_pos,size);
         file->response_pos+=size;return size;
@@ -880,9 +891,9 @@ static int32_t https_write(const struct xfs_engine_mount_t* engine, struct xfs_h
     (void)engine;
     struct xfs_handle_https_file_t* file=get_https_file_handle(handle);
     if(!file || !file->live)return XFS_ERR_BADF;
-    if(!file->post || file->sent)return XFS_ERR_INVAL;
+    if(!file->writable || file->sent)return XFS_ERR_INVAL;
     if(file->result)return file->result;
-    if(size>POST_HEADER_LIMIT+POST_BODY_LIMIT-file->request_size)return file->result=XFS_ERR_FBIG;
+    if(size>REQUEST_HEADER_LIMIT+REQUEST_BODY_LIMIT-file->request_size)return file->result=XFS_ERR_FBIG;
     if(!size)return 0;
     unsigned char* data=xfs_https_realloc(file->request,file->request_size+size);
     if(!data)return file->result=XFS_ERR_NOMEM;
@@ -895,7 +906,7 @@ static int16_t https_close(const struct xfs_engine_mount_t* engine, struct xfs_h
     struct xfs_handle_https_file_t* file=get_https_file_handle(handle);
     if(!file)return 0;
     if(file->live) {
-        if(file->post)post_commit(file,1);
+        if(file->writable) commit_request(file,1);
         else {http_downloader_close(file->download);file->download=NULL;}
         file->live=0;
     }
@@ -906,7 +917,7 @@ static int32_t https_lseek(const struct xfs_engine_mount_t* engine, struct xfs_h
     (void)engine;
     struct xfs_handle_https_file_t* file=get_https_file_handle(handle);
     if(!file || !file->live)return XFS_ERR_BADF;
-    if(file->post)return XFS_ERR_INVAL; /* Seeking never commits a request. */
+    if(file->writable)return XFS_ERR_INVAL; /* Seeking never commits a request. */
     int32_t position=http_downloader_seek(file->download,offset,whence);
     return position<0?XFS_ERR_INVAL:position;
 }
@@ -1408,7 +1419,7 @@ static void https_free_handle(const struct xfs_engine_mount_t* engine, struct xf
     {
         struct xfs_handle_https_file_t* file=get_https_file_handle(handle);
         if(file) {
-            if(!file->post)(void)https_close(engine,handle);
+            if(!file->writable)(void)https_close(engine,handle);
             xfs_https_free(file->url);
             xfs_https_free(file->request);
             xfs_https_free(file->response);
@@ -1501,6 +1512,6 @@ int64_t xfs_https_file_size(const struct xfs_handle_t *handle)
 {
     struct xfs_handle_https_file_t *file=get_https_file_handle(handle);
     if (!file || !file->live) return -1;
-    if (file->post) return file->sent && !file->result ? (int64_t)file->response_size : -1;
+    if (file->writable) return file->sent && !file->result ? (int64_t)file->response_size : -1;
     return http_downloader_size(file->download);
 }

@@ -681,7 +681,7 @@ static int httpc_request_send_header(httpc_t *h, httpc_buffer_t *b0, int op) {
 				return fatal(h, "invalid custom header field (illegal chars present)");
 		if (httpc_network_write(h, (unsigned char *)line, l) < 0)
 			goto fail;
-		debug(h, "custom header '%s' added", line);
+		debug(h, "custom header added");
 		if (httpc_network_write(h, (unsigned char *)"\r\n", 2) < 0)
 			goto fail;
 	}
@@ -1525,7 +1525,7 @@ static int httpc_post_abort_retry(httpc_options_t *a) {
 	return 1;
 }
 
-int httpc_post_exchange(httpc_options_t *a, const char *url,
+static int httpc_exchange(int method, httpc_options_t *a, const char *url,
     httpc_callback snd, void *snd_param, httpc_callback rcv, void *rcv_param) {
 	if (!a || !url || a->state || (a->flags & (HTTPC_OPT_NON_BLOCKING | HTTPC_OPT_REUSE)))
 		return HTTPC_ERROR;
@@ -1534,9 +1534,18 @@ int httpc_post_exchange(httpc_options_t *a, const char *url,
 	options.should_abort = httpc_post_abort_retry;
 	httpc_t h = { .os = &options, .snd = snd, .snd_param = snd_param,
 	    .rcv = rcv, .rcv_param = rcv_param, .redirects_max = UINT_MAX };
-	const int result = httpc_state_machine(&h, url, HTTPC_POST);
+	const int result = httpc_state_machine(&h, url, method);
 	a->response = options.response;
 	return result;
+}
+
+int httpc_post_exchange(httpc_options_t *a, const char *url,
+    httpc_callback snd, void *snd_param, httpc_callback rcv, void *rcv_param) {
+    return httpc_exchange(HTTPC_POST, a, url, snd, snd_param, rcv, rcv_param);
+}
+
+int httpc_get_exchange(httpc_options_t *a, const char *url, httpc_callback rcv, void *param) {
+    return httpc_exchange(HTTPC_GET, a, url, NULL, NULL, rcv, param);
 }
 
 int httpc_head(httpc_options_t *a, const char *url) {
