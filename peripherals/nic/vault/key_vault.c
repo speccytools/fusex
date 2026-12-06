@@ -46,11 +46,16 @@ bool vault_module_verify(const uint8_t image[VAULT_MODULE_SIZE], const uint8_t s
     return result == 0;
 }
 
+struct records {
+    uint8_t plain[CAPACITY];
+    size_t used;
+};
+
 struct transaction {
-    uint8_t slot[VAULT_SLOT_SIZE], plain[CAPACITY], key[32];
+    struct records records;
+    uint8_t slot[VAULT_SLOT_SIZE], key[32];
     int active;
     uint64_t generation;
-    size_t used;
 };
 
 static bool load(const vault_backend_t *b, struct transaction *t) {
@@ -71,8 +76,8 @@ static bool load(const vault_backend_t *b, struct transaction *t) {
         if (used > CAPACITY - 2) continue;
         t->active = (int)i;
         t->generation = gen;
-        t->used = used;
-        memcpy(t->plain, s + PAYLOAD + 2, used);
+        t->records.used = used;
+        memcpy(t->records.plain, s + PAYLOAD + 2, used);
     }
     return !found_commit || t->active >= 0;
 }
@@ -84,8 +89,8 @@ static bool save(const vault_backend_t *b, struct transaction *t) {
     memcpy(s, magic, 4);
     if (++t->generation == 0) return false;
     for (unsigned i = 0; i < 8; i++) s[4+i] = t->generation >> (8*i);
-    put16(s + PAYLOAD, (uint16_t)t->used);
-    memcpy(s + PAYLOAD + 2, t->plain, t->used);
+    put16(s + PAYLOAD, (uint16_t)t->records.used);
+    memcpy(s + PAYLOAD + 2, t->records.plain, t->records.used);
     if (!b->random(b->context, s + NONCE, 24)) return false;
     crypto_aead_lock(s + PAYLOAD, s + TAG, t->key, s + NONCE, s, NONCE, s + PAYLOAD, CAPACITY);
     if (!b->erase(b->context, target) ||
@@ -110,7 +115,7 @@ static int compare_names(const void *a, const void *b) {
     return name_order(left + 3, left[0], right + 3, right[0]);
 }
 
-static unsigned get_key_index(const struct transaction *t, const char *name,
+static unsigned get_key_index(const struct records *t, const char *name,
                               spectranext_key_response_t *out) {
     size_t length = strlen(name);
     int16_t index = 0;
@@ -130,7 +135,7 @@ static unsigned get_key_index(const struct transaction *t, const char *name,
     return found ? SPECTRANEXT_KEY_OK : SPECTRANEXT_KEY_MISSING;
 }
 
-static unsigned get_key_name(const struct transaction *t, uint16_t index,
+static unsigned get_key_name(const struct records *t, uint16_t index,
                              spectranext_key_response_t *out) {
     if (!t->used) return SPECTRANEXT_KEY_MISSING;
     /* The shortest legal record occupies four bytes. Sort references only. */
@@ -156,10 +161,9 @@ static unsigned get_key_name(const struct transaction *t, uint16_t index,
     return result;
 }
 
-static unsigned process(const vault_backend_t *b, struct transaction *t,
+static unsigned process(struct records *t,
                         const spectranext_key_request_t *r, spectranext_key_response_t *out,
                         uint8_t *value, size_t capacity) {
-    if (!b->key(b->context, t->key) || !load(b, t)) return SPECTRANEXT_KEY_STORAGE;
     if (r->operation == SPECTRANEXT_CMD_ELEVATED_GET_KEY_NAME)
         return get_key_name(t, r->index, out);
     if (r->operation == SPECTRANEXT_CMD_ELEVATED_GET_KEY_INDEX)
@@ -175,14 +179,14 @@ static unsigned process(const vault_backend_t *b, struct transaction *t,
             previous = size;
             if (r->operation == SPECTRANEXT_CMD_ELEVATED_READ_KEY) {
                 if (r->length < v || capacity < v) return SPECTRANEXT_KEY_CAPACITY;
-                memcpy(value, p + 3 + n, v);
+                if (v) memcpy(value, p + 3 + n, v);
                 out->length = v;
                 return SPECTRANEXT_KEY_OK;
             }
             if (r->operation == SPECTRANEXT_CMD_ELEVATED_DELETE_KEY) {
                 t->used -= size;
                 memmove(p, p + size, t->used - offset);
-                return save(b,t) ? SPECTRANEXT_KEY_OK : SPECTRANEXT_KEY_STORAGE;
+                return SPECTRANEXT_KEY_OK;
             }
             break;
         }
@@ -198,10 +202,68 @@ static unsigned process(const vault_backend_t *b, struct transaction *t,
     p[0] = (uint8_t)name_len;
     put16(p+1, r->length);
     memcpy(p+3, r->name, name_len);
-    memcpy(p+3+name_len, value, r->length);
+    if (r->length) memcpy(p+3+name_len, value, r->length);
     memset(t->plain + used, 0, CAPACITY - used);
     t->used = used;
-    return save(b,t) ? SPECTRANEXT_KEY_OK : SPECTRANEXT_KEY_STORAGE;
+    return SPECTRANEXT_KEY_OK;
+}
+
+/* The native credential store protects this versioned record stream at rest. */
+static const uint8_t blob_magic[4] = { 'S', 'V', 'B', 1 };
+_Static_assert(VAULT_BLOB_MAX == sizeof(blob_magic) + CAPACITY - 2, "native vault capacity");
+
+static void encode_records(const struct records *t, uint8_t *blob, size_t *length)
+{
+    memcpy(blob, blob_magic, sizeof(blob_magic));
+    memcpy(blob + sizeof(blob_magic), t->plain, t->used);
+    *length = sizeof(blob_magic) + t->used;
+}
+
+bool vault_modifies(const spectranext_key_request_t *r)
+{
+    return r->operation == SPECTRANEXT_CMD_ELEVATED_DELETE_KEY ||
+           r->operation == SPECTRANEXT_CMD_ELEVATED_WRITE_KEY;
+}
+
+void vault_blob_access(uint8_t blob[VAULT_BLOB_MAX], size_t *length, bool missing,
+                       const spectranext_key_request_t *r, spectranext_key_response_t *out,
+                       uint8_t *value, size_t capacity)
+{
+    memset(out, 0, sizeof(*out));
+    out->result = SPECTRANEXT_KEY_INVALID;
+    if (!vault_request_valid(r)) return;
+    out->result = SPECTRANEXT_KEY_STORAGE;
+    struct records t = {0};
+    if (!missing) {
+        if (*length < sizeof(blob_magic) || *length > VAULT_BLOB_MAX ||
+            memcmp(blob, blob_magic, sizeof(blob_magic))) return;
+        t.used = *length - sizeof(blob_magic);
+        memcpy(t.plain, blob + sizeof(blob_magic), t.used);
+        for (size_t offset = 0; offset < t.used;) {
+            size_t size = record_size(t.plain + offset, t.used - offset);
+            if (!size) goto done;
+            offset += size;
+        }
+    }
+    out->result = process(&t, r, out, value, capacity);
+    if (!out->result && vault_modifies(r)) {
+        encode_records(&t, blob, length);
+        if (!t.used) *length = 0; /* remove the single native item */
+    }
+done:
+    crypto_wipe(&t, sizeof(t));
+}
+
+/* Read-only import of a profile written by an older POSIX FuseX. */
+bool vault_export_blob(const vault_backend_t *b, uint8_t blob[VAULT_BLOB_MAX], size_t *length)
+{
+    struct transaction *t = calloc(1, sizeof(*t));
+    if (!t) return false;
+    bool ok = b->key(b->context, t->key) && load(b, t);
+    if (ok) encode_records(&t->records, blob, length);
+    crypto_wipe(t, sizeof(*t));
+    free(t);
+    return ok;
 }
 
 void vault_access(const vault_backend_t *b, const spectranext_key_request_t *r,
@@ -211,7 +273,11 @@ void vault_access(const vault_backend_t *b, const spectranext_key_request_t *r,
     if (!vault_request_valid(r)) return;
     struct transaction *t = calloc(1, sizeof(*t));
     if (!t) { out->result = SPECTRANEXT_KEY_STORAGE; return; }
-    out->result = process(b, t, r, out, value, capacity);
+    out->result = SPECTRANEXT_KEY_STORAGE;
+    if (b->key(b->context, t->key) && load(b, t)) {
+        out->result = process(&t->records, r, out, value, capacity);
+        if (!out->result && vault_modifies(r) && !save(b, t)) out->result = SPECTRANEXT_KEY_STORAGE;
+    }
     crypto_wipe(t, sizeof(*t));
     free(t);
 }

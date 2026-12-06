@@ -1221,6 +1221,15 @@ case "$host_os" in
 esac
 AM_CONDITIONAL(COMPAT_DARWIN, test "$compat_darwin" = yes)
 
+AC_SUBST([VAULT_MAC_LIBS], ["-framework Security -framework CoreFoundation"])
+have_vault_secret_service=no
+AS_IF([test "$COMPAT_OSNAME" = linux && test "$build_spectranet" = yes], [
+  PKG_CHECK_MODULES([VAULT_SECRET], [libsecret-1 >= 0.18],
+    [have_vault_secret_service=yes],
+    [AC_MSG_WARN([libsecret-1 not found; the native key vault will be unavailable])])
+])
+AM_CONDITIONAL([HAVE_VAULT_SECRET_SERVICE], [test "$have_vault_secret_service" = yes])
+
 dnl Native notification support used by callback audio. The single-threaded
 dnl web target uses cooperative Asyncify waits, not POSIX semaphores.
 if test "$ac_cv_c_emscripten" != yes &&

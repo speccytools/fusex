@@ -38,7 +38,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y autoconf automake libtool pkg-config bison flex \
-            build-essential libxml2-dev zlib1g-dev libpng-dev perl
+            build-essential libsecret-1-dev libxml2-dev zlib1g-dev libpng-dev perl
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'

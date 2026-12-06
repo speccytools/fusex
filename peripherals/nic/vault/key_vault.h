@@ -41,3 +41,10 @@ bool vault_module_verify(const uint8_t image[VAULT_MODULE_SIZE],
 /* Backend owner serializes the whole transaction, including other processes. */
 void vault_access(const vault_backend_t *, const spectranext_key_request_t *,
                   spectranext_key_response_t *, uint8_t *value, size_t capacity);
+
+#define VAULT_BLOB_MAX (SPECTRANEXT_KEY_VALUE_MAX + 8u)
+bool vault_modifies(const spectranext_key_request_t *);
+void vault_blob_access(uint8_t blob[VAULT_BLOB_MAX], size_t *length, bool missing,
+                       const spectranext_key_request_t *, spectranext_key_response_t *,
+                       uint8_t *value, size_t capacity);
+bool vault_export_blob(const vault_backend_t *, uint8_t blob[VAULT_BLOB_MAX], size_t *length);

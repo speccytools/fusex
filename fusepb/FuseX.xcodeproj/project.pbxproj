@@ -33,6 +33,8 @@
 		F11010030000000000000001 /* pzx.c in Sources */ = {isa = PBXBuildFile; fileRef = F11010020000000000000001 /* pzx.c */; };
 		F11010030000000000000000 /* csw_write.c in Sources */ = {isa = PBXBuildFile; fileRef = F11010020000000000000000 /* csw_write.c */; };
 		F11010010000000000000001 /* wait.c in Sources */ = {isa = PBXBuildFile; fileRef = F11010010000000000000002 /* wait.c */; };
+		F917ABE20000000000000001 /* vault.c in Sources */ = {isa = PBXBuildFile; fileRef = F917ABE20000000000000002 /* vault.c */; };
+		F917ABE30000000000000001 /* vault_profile.c in Sources */ = {isa = PBXBuildFile; fileRef = F917ABE30000000000000002 /* vault_profile.c */; };
 		03A9A1325AFA09F88C578556 /* mlt.icns in Resources */ = {isa = PBXBuildFile; fileRef = 06FA366DDA50516B0E710919 /* mlt.icns */; };
 		133B0AD3B7A88DDE320CC90A /* spc.icns in Resources */ = {isa = PBXBuildFile; fileRef = 6B9DA7F77DF8F6DD5023E33A /* spc.icns */; };
 		1B79AE9FC29230B4DE1FF5DC /* sta.icns in Resources */ = {isa = PBXBuildFile; fileRef = 1C8D4F4DD60D5C25EDFCCA5A /* sta.icns */; };
@@ -593,6 +595,8 @@
 		F11010020000000000000001 /* pzx.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../3rdparty/libspectrum/pzx.c; sourceTree = SOURCE_ROOT; };
 		F11010020000000000000000 /* csw_write.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../3rdparty/libspectrum/csw_write.c; sourceTree = SOURCE_ROOT; };
 		F11010010000000000000002 /* wait.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../compat/darwin/wait.c; sourceTree = SOURCE_ROOT; };
+		F917ABE20000000000000002 /* vault.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../compat/darwin/vault.c; sourceTree = SOURCE_ROOT; };
+		F917ABE30000000000000002 /* vault_profile.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../compat/unix/vault_profile.c; sourceTree = SOURCE_ROOT; };
 		0434807795A36A2ADBE801FD /* fdi.icns */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = image.icns; name = fdi.icns; path = resources/fdi.icns; sourceTree = SOURCE_ROOT; };
 		06FA366DDA50516B0E710919 /* mlt.icns */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = image.icns; name = mlt.icns; path = resources/mlt.icns; sourceTree = SOURCE_ROOT; };
 		0729E0464F01C4BF0C9CF069 /* gluck.rom */ = {isa = PBXFileReference; lastKnownFileType = file; name = gluck.rom; path = ../roms/gluck.rom; sourceTree = SOURCE_ROOT; };
@@ -1393,6 +1397,7 @@
 			isa = PBXGroup;
 			children = (
 				B64BD1130FF6EE77000B82AE /* dir.c */,
+				F917ABE30000000000000002 /* vault_profile.c */,
 				B63225EB0C66BA1300BB081B /* osname.c */,
 				B69BE5321660DF5300C5D0CE /* socket.c */,
 				B64BD10B0FF6EE4E000B82AE /* timer.c */,
@@ -1697,6 +1702,7 @@
 			isa = PBXGroup;
 			children = (
 				B6B274051672AC8C00FC209B /* paths.c */,
+				F917ABE20000000000000002 /* vault.c */,
 			);
 			name = darwin;
 			path = compat/darwin;
@@ -2738,6 +2744,8 @@
 				B6E0252C0B38AFE500E23A0F /* keysyms.m in Sources */,
 				B6A6F0960B3C108C000B88E9 /* coreaudiosound.c in Sources */,
 				F11010010000000000000001 /* wait.c in Sources */,
+				F917ABE20000000000000001 /* vault.c in Sources */,
+				F917ABE30000000000000001 /* vault_profile.c in Sources */,
 				B6A6F0DA0B3D141B000B88E9 /* cocoaui.m in Sources */,
 				B6A6F10E0B3D6360000B88E9 /* cocoaerror.m in Sources */,
 				B6A6F1200B3EA737000B88E9 /* cocoascreenshot.m in Sources */,

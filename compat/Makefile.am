@@ -22,6 +22,27 @@
 
 noinst_HEADERS += compat/getopt.h compat/wait.h
 
+if BUILD_SPECTRANET
+noinst_HEADERS += compat/vault.h compat/unix/vault_native.h
+if COMPAT_DARWIN
+fuse_SOURCES += compat/unix/vault_profile.c compat/darwin/vault.c
+fuse_LDADD += $(VAULT_MAC_LIBS)
+else
+if COMPAT_WIN32
+fuse_SOURCES += compat/win32/vault.c
+fuse_LDADD += -lcrypt32
+else
+if HAVE_VAULT_SECRET_SERVICE
+fuse_SOURCES += compat/unix/vault_profile.c compat/linux/vault.c
+AM_CPPFLAGS += $(VAULT_SECRET_CFLAGS)
+fuse_LDADD += $(VAULT_SECRET_LIBS)
+else
+fuse_SOURCES += compat/vault_unavailable.c
+endif
+endif
+endif
+endif
+
 ## Single-waiter notification (also linked by backend unit tests).
 if EMSCRIPTEN
 COMPAT_WAIT_SOURCES = compat/emscripten/wait.c
