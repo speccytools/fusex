@@ -5,6 +5,8 @@
 #include "vault/vendor/monocypher.h"
 #include "controller_job.h"
 #include <string.h>
+#include <pthread.h>
+#include <time.h>
 
 #if defined(UI_COCOA) && !defined(SPECTRANEXT_VAULT_TRUST_HEADER)
 #define SPECTRANEXT_VAULT_TRUST_HEADER "../../roms/vault_trust.h"
@@ -21,6 +23,7 @@ static union {
 /* Bus-thread only. Each private mailbox stages its own data until revocation. */
 static struct {
     size_t written, read, available;
+    spectranext_key_request_t pending_write; /* frozen destination and name until commit */
     uint8_t value[SPECTRANEXT_KEY_VALUE_MAX];
 } streams[2];
 static const uint8_t *pinned;
@@ -44,8 +47,96 @@ static spectranext_workspace_t *workspace(unsigned ch) {
     return ch ? &window.regs.workspace1 : &window.regs.workspace;
 }
 
+/* Only the signed command path can open a request. The UI can complete that
+ * request, but cannot select its destination, channel or vault record. */
+static vault_input_open_fn open_input;
+static vault_input_close_fn close_input;
+static pthread_mutex_t input_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t next_input_id, active_input; /* emulation-thread only */
+static unsigned input_channel;
+static struct {
+    uint64_t id;
+    unsigned capacity, length;
+    bool complete;
+    time_t expires;
+    uint8_t value[SPECTRANEXT_KEY_VALUE_MAX];
+} input;
+
+void vault_gate_set_input_ui(vault_input_open_fn open, vault_input_close_fn close) {
+    open_input = open;
+    close_input = close;
+}
+
+bool vault_gate_finish_input(uint64_t id, const uint8_t *bytes, unsigned length) {
+    pthread_mutex_lock(&input_lock);
+    bool accepted = id && id == input.id && !input.complete &&
+                    time(NULL) < input.expires && length <= input.capacity &&
+                    (bytes || !length);
+    for (unsigned i = 0; accepted && i < length; ++i)
+        accepted = bytes[i] >= 32 && bytes[i] <= 126;
+    if (accepted) {
+        if (length) memcpy(input.value, bytes, length);
+        input.length = length;
+        input.complete = true; /* zero bytes is an explicit cancel */
+    }
+    pthread_mutex_unlock(&input_lock);
+    return accepted;
+}
+
+static void retire_input(void) {
+    uint64_t id = active_input;
+    if (!id) return;
+    active_input = 0;
+    pthread_mutex_lock(&input_lock);
+    crypto_wipe(&input, sizeof(input));
+    pthread_mutex_unlock(&input_lock);
+    close_input(id);
+}
+
+static bool begin_input(unsigned ch, spectranext_workspace_t *ws) {
+    unsigned capacity = ws->vault_read_key.in.capacity;
+    if (!open_input || !close_input || !capacity || active_input) return false;
+    const char *description = (const char *)window.bytes + SPECTRANEXT_VAULT_DESCRIPTION_OFFSET;
+    if (!memchr(description, 0, SPECTRANEXT_VAULT_DESCRIPTION_MAX + 1)) return false;
+    if (capacity > sizeof(input.value)) capacity = sizeof(input.value);
+    if (!++next_input_id) ++next_input_id;
+    streams[ch].pending_write.operation = SPECTRANEXT_CMD_ELEVATED_WRITE_KEY;
+    streams[ch].pending_write.address = ws->vault_read_key.in.destination;
+    memcpy(streams[ch].pending_write.name, ws->vault_read_key.in.name, sizeof(streams[ch].pending_write.name));
+    input_channel = ch;
+    active_input = next_input_id;
+    pthread_mutex_lock(&input_lock);
+    input.id = active_input;
+    input.capacity = capacity;
+    input.expires = time(NULL) + 300;
+    pthread_mutex_unlock(&input_lock);
+    *status_register(ch) = SPECTRANEXT_CONTROLLER_STATUS_BUSY;
+    open_input(active_input, ws->vault_read_key.in.name, description, capacity);
+    return true;
+}
+
+static void poll_input(void) {
+    if (!active_input) return;
+    pthread_mutex_lock(&input_lock);
+    bool expired = time(NULL) >= input.expires;
+    if (!expired && !input.complete) {
+        pthread_mutex_unlock(&input_lock);
+        return;
+    }
+    unsigned ch = input_channel;
+    unsigned length = expired ? 0 : input.length;
+    if (length) memcpy(streams[ch].value, input.value, length);
+    pthread_mutex_unlock(&input_lock);
+    retire_input();
+    streams[ch].pending_write.length = length;
+    workspace(ch)->vault_read_key.out.length = length;
+    workspace(ch)->vault_read_key.out.result = length ? SPECTRANEXT_KEY_OK : SPECTRANEXT_KEY_CANCELLED;
+    *status_register(ch) = length ? SPECTRANEXT_CONTROLLER_STATUS_OK : SPECTRANEXT_CONTROLLER_STATUS_ERROR;
+}
+
 void vault_gate_exit(void) {
     if (session.phase == VAULT_IDLE) return;
+    retire_input();
     vault_revoke(&session);
     crypto_wipe(&window, sizeof(window));
     crypto_wipe(streams, sizeof(streams));
@@ -99,6 +190,7 @@ static void verify(void *unused) {
 }
 
 static void poll(void) {
+    poll_input();
     if (!verify_pending || !controller_job_poll(CONTROLLER_JOB_VAULT)) return;
     verify_pending = false;
     if (session.phase != VAULT_VERIFYING || session.generation != verification.generation) return;
@@ -138,6 +230,9 @@ static int data_channel(unsigned offset) {
 uint8_t vault_gate_read(unsigned offset) {
     if (offset >= SPECTRANEXT_CONTROLLER_CHANNEL1_COMMAND_OFFSET) poll();
     if (offset == SPECTRANEXT_VAULT_ABI_OFFSET) return SPECTRANEXT_VAULT_ABI_VERSION;
+    if (offset == SPECTRANEXT_VAULT_APPROVAL_OFFSET) return SPECTRANEXT_VAULT_APPROVAL_PENDING;
+    if (offset == SPECTRANEXT_VAULT_INPUT_MODE_OFFSET)
+        return open_input ? SPECTRANEXT_VAULT_INPUT_NATIVE : 0;
     int ch = data_channel(offset);
     if (ch >= 0) {
         if (vault_is_armed(&session, ch) &&
@@ -153,6 +248,7 @@ void vault_gate_write(unsigned offset, uint8_t value) {
     if (data_ch >= 0) {
         if (vault_is_armed(&session, data_ch)) {
             streams[data_ch].available = 0;
+            streams[data_ch].pending_write.length = 0;
             size_t n = streams[data_ch].written;
             if (n < sizeof(streams[data_ch].value))
                 streams[data_ch].value[n] = value;
@@ -190,7 +286,27 @@ void vault_gate_write(unsigned offset, uint8_t value) {
      * already copied its arguments and obtained any required user approval. */
     streams[ch].read = streams[ch].available = 0;
     spectranext_key_request_t request = { .operation = value };
+    if (active_input) retire_input();
+    if (value != SPECTRANEXT_CMD_ELEVATED_COMMIT_REQUEST)
+        memset(&streams[ch].pending_write, 0, sizeof(streams[ch].pending_write));
     switch (value) {
+    case SPECTRANEXT_CMD_ELEVATED_COMMIT_REQUEST: {
+        /* Only the frozen input can be committed. Open the read stream after
+         * durable storage succeeds, so success also acknowledges persistence. */
+        const unsigned length = streams[ch].pending_write.length;
+        if (length && streams[ch].pending_write.operation == SPECTRANEXT_CMD_ELEVATED_WRITE_KEY) {
+            vault_host_access(&streams[ch].pending_write, &response, streams[ch].value, sizeof(streams[ch].value));
+            if (response.result == SPECTRANEXT_KEY_OK) streams[ch].available = length;
+        }
+        memset(&streams[ch].pending_write, 0, sizeof(streams[ch].pending_write));
+        ws->vault_read_key.out.length = streams[ch].available;
+        ws->vault_read_key.out.result = response.result;
+        break;
+    }
+    case SPECTRANEXT_CMD_ELEVATED_REQUEST_KEY:
+        if (begin_input(ch, ws)) return;
+        ws->vault_read_key.out.result = SPECTRANEXT_KEY_UNAVAILABLE;
+        break;
     case SPECTRANEXT_CMD_ELEVATED_READ_KEY:
         memcpy(request.name, ws->vault_read_key.in.name, sizeof(request.name));
         request.address = ws->vault_read_key.in.destination;

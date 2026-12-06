@@ -39,6 +39,24 @@
 #define SPECTRANEXT_VAULT_ENTRY 0x2050
 #define SPECTRANEXT_VAULT_ABI_OFFSET 0xBFD
 #define SPECTRANEXT_VAULT_ABI_VERSION 2
+// Read-only private registers. Older controllers return zero (keyboard fallback).
+#define SPECTRANEXT_VAULT_INPUT_MODE_OFFSET 0xBFE
+#define SPECTRANEXT_VAULT_INPUT_NATIVE 1
+#define SPECTRANEXT_VAULT_INPUT_QR 2
+// In the private window, $BFC reports approval while the signed prompt is open.
+#define SPECTRANEXT_VAULT_APPROVAL_OFFSET 0xBFC
+#define SPECTRANEXT_VAULT_APPROVAL_PENDING 0
+#define SPECTRANEXT_VAULT_APPROVAL_GRANTED 1
+#define SPECTRANEXT_VAULT_QR_READY_OFFSET 0xBFF
+// 64x64 modules, MSB first, set = black, including the white quiet zone.
+#define SPECTRANEXT_VAULT_QR_OFFSET 0x200
+#define SPECTRANEXT_VAULT_QR_BYTES 512
+// The signed ROM freezes optional app instructions immediately after the QR matrix.
+#define SPECTRANEXT_VAULT_DESCRIPTION_OFFSET 0x400
+#define SPECTRANEXT_VAULT_DESCRIPTION_MAX 79
+// NUL-terminated phone URL, separate from the immutable app instructions.
+#define SPECTRANEXT_VAULT_URL_OFFSET 0x450
+#define SPECTRANEXT_VAULT_DESCRIBED 0x80
 // Spectranet SRAM pages used by the NMI ROM's F_savescreen/F_restorescreen.
 #define SPECTRANET_NMI_SCREEN_FIRST 0xDA
 #define SPECTRANET_NMI_SCREEN_SECOND 0xDB
