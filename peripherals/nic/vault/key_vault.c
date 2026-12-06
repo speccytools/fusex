@@ -34,16 +34,8 @@ bool vault_request_valid(const spectranext_key_request_t *r) {
         r->address >= 0x4000 && (uint32_t)r->address + r->length <= 65536u;
 }
 
-bool vault_module_verify(const uint8_t image[VAULT_MODULE_SIZE], const uint8_t signature[64],
-                         const uint8_t public_key[32]) {
-    const size_t domain_size = sizeof(VAULT_SIGN_DOMAIN) - 1;
-    uint8_t *message = malloc(domain_size + VAULT_MODULE_SIZE);
-    if (!message) return false;
-    memcpy(message, VAULT_SIGN_DOMAIN, domain_size);
-    memcpy(message + domain_size, image, VAULT_MODULE_SIZE);
-    int result = crypto_ed25519_check(signature, public_key, message, domain_size + VAULT_MODULE_SIZE);
-    free(message);
-    return result == 0;
+bool vault_module_verify(const uint8_t image[VAULT_MODULE_SIZE], const uint8_t public_key[32]) {
+    return crypto_ed25519_check(image + VAULT_PAYLOAD_SIZE, public_key, image, VAULT_PAYLOAD_SIZE) == 0;
 }
 
 struct records {

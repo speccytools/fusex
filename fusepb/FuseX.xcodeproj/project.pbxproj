@@ -358,6 +358,7 @@
 		FE0A0101301F000000000001 /* ramfs.c in Sources */ = {isa = PBXBuildFile; fileRef = FE0A0201301F000000000001 /* ramfs.c */; };
 		FE0A0102301F000000000001 /* xfs_overlay.c in Sources */ = {isa = PBXBuildFile; fileRef = FE0A0203301F000000000001 /* xfs_overlay.c */; };
 		FE0A0103301F000000000001 /* xfs_romfs.c in Sources */ = {isa = PBXBuildFile; fileRef = FE0A0204301F000000000001 /* xfs_romfs.c */; };
+		FE3FF185294F1220009F571F /* spectranet.rom in Resources */ = {isa = PBXBuildFile; fileRef = FE3FF184294F1220009F571F /* spectranet.rom */; };
 		FE0A0104301F000000000001 /* ../roms/spxromfs.bin in Resources */ = {isa = PBXBuildFile; fileRef = FE0A0205301F000000000001 /* ../roms/spxromfs.bin */; };
 		FE0A0106301F000000000001 /* ../roms/spxcontroller.bin in Resources */ = {isa = PBXBuildFile; fileRef = FE0A0206301F000000000001 /* ../roms/spxcontroller.bin */; };
 		FE1B00120001000000000002 /* libfusex.dylib in Copy Files */ = {isa = PBXBuildFile; fileRef = FE1B00110001000000000001 /* libfusex.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
@@ -2301,7 +2302,6 @@
 				B61F459209121DF100C8096C /* Copy Files */,
 				B61F45A109121DF100C8096C /* Copy Files */,
 				B61F45FE09121DF100C8096C /* Resources */,
-				FE9A010330A1000000000000 /* Package Spectranet ROM */,
 				FE1B00130001000000000008 /* Copy man page */,
 				B61F463809121DF100C8096C /* Sources */,
 				B61F469909121DF100C8096C /* Frameworks */,
@@ -2480,6 +2480,7 @@
 				7F7BB782D4AEBC99DC6AF1C8 /* d80.icns in Resources */,
 				03A9A1325AFA09F88C578556 /* mlt.icns in Resources */,
 				7C22B962B64B1942413DF26A /* udi.icns in Resources */,
+				FE3FF185294F1220009F571F /* spectranet.rom in Resources */,
 				FE0A0104301F000000000001 /* ../roms/spxromfs.bin in Resources */,
 				FE0A0106301F000000000001 /* ../roms/spxcontroller.bin in Resources */,
 			);
@@ -2495,25 +2496,6 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-        FE9A010330A1000000000000 /* Package Spectranet ROM */ = {
-            isa = PBXShellScriptBuildPhase;
-            buildActionMask = 2147483647;
-            files = ();
-            inputPaths = (
-                "$(SRCROOT)/package-spectranet-rom.py",
-                "$(SRCROOT)/../roms/spectranet.rom",
-                "$(SRCROOT)/../roms/vault-development/vault.bin",
-                "$(SRCROOT)/../roms/vault-development/spxvault.sig",
-                "$(SRCROOT)/../roms/vault-development/spectranext-settings.bin",
-            );
-            name = "Package Spectranet ROM";
-            outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/spectranet.rom",);
-            alwaysOutOfDate = 1;
-            runOnlyForDeploymentPostprocessing = 0;
-            shellPath = /bin/sh;
-            shellScript = "python3 \"$SRCROOT/package-spectranet-rom.py\" \"$CONFIGURATION\" \"$SRCROOT/../roms/spectranet.rom\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"";
-        };
-
 		B61F459109121DF100C8096C /* ShellScript */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -3018,7 +3000,6 @@
 				LIBRARY_SEARCH_PATHS = .;
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
 				MARKETING_VERSION = "1.10.2-fusex-0.1";
-				GCC_PREPROCESSOR_DEFINITIONS = ("$(inherited)", "FUSEX_DEVELOPMENT_VAULT=1",);
 				OTHER_CFLAGS = "";
 				OTHER_CODE_SIGN_FLAGS = "";
 				OTHER_LDFLAGS = (

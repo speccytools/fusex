@@ -4,13 +4,10 @@
 #include "vault/vault_session.h"
 #include "vault/vendor/monocypher.h"
 #include "controller_job.h"
-#include "utils.h"
 #include <string.h>
 
-/* The pinned public key initializer is supplied by the release build or the
- * isolated local fixture build. An unconfigured emulator denies ARM. */
-#if defined(FUSEX_DEVELOPMENT_VAULT) && !defined(SPECTRANEXT_VAULT_TRUST_HEADER)
-#define SPECTRANEXT_VAULT_TRUST_HEADER "../../roms/vault-development/vault_trust.h"
+#if defined(UI_COCOA) && !defined(SPECTRANEXT_VAULT_TRUST_HEADER)
+#define SPECTRANEXT_VAULT_TRUST_HEADER "../../roms/vault_trust.h"
 #endif
 #ifdef SPECTRANEXT_VAULT_TRUST_HEADER
 #include SPECTRANEXT_VAULT_TRUST_HEADER
@@ -34,7 +31,7 @@ static bool verify_pending;
 static uint64_t revision;
 static struct { bool valid; unsigned bank; uint64_t revision; } cache;
 static struct {
-    uint8_t image[VAULT_MODULE_SIZE], signature[64];
+    uint8_t image[VAULT_MODULE_SIZE];
     uint64_t generation, revision;
     unsigned bank, channel;
     bool ok;
@@ -95,7 +92,7 @@ bool vault_gate_private(void) { return session.phase >= VAULT_CONTAINED; }
 static void verify(void *unused) {
     (void)unused;
 #ifdef SPECTRANEXT_VAULT_TRUST_HEADER
-    verification.ok = vault_module_verify(verification.image,verification.signature,vault_public_key);
+    verification.ok = vault_module_verify(verification.image,vault_public_key);
 #else
     verification.ok = false;
 #endif
@@ -121,12 +118,6 @@ static bool authenticate(unsigned ch) {
     if (cache.valid && cache.bank == session.bank && cache.revision == revision)
         return vault_verified(&session,session.generation,true);
     if (verify_pending) return false;
-    utils_file signature;
-    if (utils_read_auxiliary_file("spxvault.sig",&signature,UTILS_AUXILIARY_ROM)) return false;
-    bool size_ok = signature.length == sizeof(verification.signature);
-    if (size_ok) memcpy(verification.signature,signature.buffer,sizeof(verification.signature));
-    utils_close_file(&signature);
-    if (!size_ok) return false;
     memcpy(verification.image,pinned,sizeof(verification.image));
     verification.generation = session.generation;
     verification.revision = revision;

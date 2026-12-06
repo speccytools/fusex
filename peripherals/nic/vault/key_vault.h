@@ -7,7 +7,8 @@
 #define VAULT_SLOT_SIZE 4096u
 #define VAULT_COMMIT_OFFSET 3840u
 #define VAULT_MODULE_SIZE 4096u
-#define VAULT_SIGN_DOMAIN "Spectranext key vault module v1"
+#define VAULT_SIGNATURE_SIZE 64u
+#define VAULT_PAYLOAD_SIZE (VAULT_MODULE_SIZE - VAULT_SIGNATURE_SIZE)
 
 typedef struct {
     void *context;
@@ -37,7 +38,7 @@ typedef struct {
 
 bool vault_request_valid(const spectranext_key_request_t *request);
 bool vault_module_verify(const uint8_t image[VAULT_MODULE_SIZE],
-                         const uint8_t signature[64], const uint8_t public_key[32]);
+                         const uint8_t public_key[32]);
 /* Backend owner serializes the whole transaction, including other processes. */
 void vault_access(const vault_backend_t *, const spectranext_key_request_t *,
                   spectranext_key_response_t *, uint8_t *value, size_t capacity);
