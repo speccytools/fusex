@@ -35,6 +35,8 @@
 #define SPECTRANEXT_CMD_ELEVATED_GET_KEY_NAME 27
 #define SPECTRANEXT_CMD_ELEVATED_DELETE_KEY 28
 #define SPECTRANEXT_CMD_ELEVATED_GET_KEY_INDEX 29
+#define SPECTRANEXT_CMD_ELEVATED_REQUEST_KEY 31
+#define SPECTRANEXT_CMD_ELEVATED_COMMIT_REQUEST 32
 
 #define SPECTRANEXT_STATUS_IN_PROGRESS 0xFF
 #define SPECTRANEXT_STATUS_SUCCESS 0
@@ -258,6 +260,13 @@ extern int8_t __LIB__ spectranext_config_abandon(void);
 #define KEY_UNAVAILABLE (-5)
 #define KEY_INVALID     (-6)
 #define KEY_STORAGE     (-7)
+/* Prompt with 1-79 printable ASCII bytes of instructions. On approval, save
+ * the value under name, copy its bytes to destination, and return the byte count. */
+extern int16_t __LIB__ request_key(const char *name, const char *description, void *destination, uint16_t capacity) __z88dk_callee;
+/* Presence only: 1 present, 0 missing, negative on failure. No player interaction. */
+extern int16_t __LIB__ key_exists(const char *name) __z88dk_callee;
+/* Signed vault confirmation. Zero on deletion, KEY_MISSING if already absent. */
+extern int16_t __LIB__ delete_key(const char *name) __z88dk_callee;
 extern int16_t __LIB__ read_key(const char *name, void *destination, uint16_t capacity) __z88dk_callee;
 extern int16_t __LIB__ write_key(const char *name, const void *source, uint16_t length) __z88dk_callee;
 
