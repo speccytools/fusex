@@ -200,7 +200,8 @@ extern int8_t __LIB__ spectranext_wifi_disconnect(void) __z88dk_callee;
 extern int8_t __LIB__ spectranext_gethostbyname(const char *hostname, uint32_t *result_ipv4) __z88dk_callee;
 /**
  * input must name a file as **"N:path"** where **N** is the XFS mount index (0..3) and **path** is relative
- * to that mount (e.g. "1:data.json"). output is always written to the **RAM** XFS volume (plain path, no prefix).
+ * to that mount (e.g. "1:data.json"). Output is a plain path in the default XFS overlay.
+ * New output files go to USB when available, otherwise to temporary RAM.
  * Operations include cp (whole file) and cp offset size (exact byte
  * range, decimal or 0x-prefixed integers). The copied file keeps its bytes.
  * On success returns 0; on failure a negative engine error code.
@@ -208,7 +209,7 @@ extern int8_t __LIB__ spectranext_gethostbyname(const char *hostname, uint32_t *
 extern int8_t __LIB__ spectranext_enginecall(const char *input, const char *output, const char *operation) __z88dk_callee;
 /** Submit on controller channel 0 or 1 without waiting. Returns 0 when accepted,
  * -16 when the selected channel is busy, or -3 for an invalid channel or
- * invalid/overlong strings. Requires Spectranext 1.6 or newer. Input is at most
+ * invalid/overlong strings. Requires Spectranext 2.0 or newer. Input is at most
  * 511 bytes, output at most 127 bytes and operation at most 255 bytes, excluding NUL.
  * Code, stack and strings must be in Spectrum RAM (>=0x4000). Strings are
  * copied before return and may then be reused. Page B is restored on return.
