@@ -31,6 +31,8 @@
 
 #include "compat.h"
 #include "display.h"
+#include "fuse.h"
+#include "fuse-engine.h"
 #include "infrastructure/startup_manager.h"
 #include "machine.h"
 #include "peripherals/scld.h"
@@ -75,6 +77,20 @@ static libspectrum_byte *rgb_data = NULL;
 static libspectrum_byte *scaled_data;
 static libspectrum_byte *png_data = NULL;
 
+static void
+screenshot_png_write( png_structp png, png_bytep data, png_size_t length )
+{
+  if( compat_file_write( png_get_io_ptr( png ), data, length ) )
+    png_error( png, "filesystem write failed" );
+}
+
+static void
+screenshot_png_flush( png_structp png )
+{
+  if( compat_file_flush( png_get_io_ptr( png ) ) )
+    png_error( png, "filesystem flush failed" );
+}
+
 int
 screenshot_write( const char *filename, scaler_type scaler )
 {
@@ -85,7 +101,7 @@ screenshot_write( const char *filename, scaler_type scaler )
 
   libspectrum_byte *row_pointers[ MAX_SIZE * DISPLAY_SCREEN_HEIGHT ];
   libspectrum_byte *rgb_data_centered;
-  size_t rgb_stride = ( DISPLAY_ASPECT_WIDTH + K_MARGIN * 2 ) * 4,
+  size_t rgb_stride = ( DISPLAY_SCREEN_WIDTH + K_MARGIN * 2 ) * 4,
          scaled_stride = MAX_SIZE * DISPLAY_ASPECT_WIDTH * 4,
          png_stride = MAX_SIZE * DISPLAY_ASPECT_WIDTH * 3;
   size_t y, base_height, base_width, height, width;
@@ -99,11 +115,14 @@ screenshot_write( const char *filename, scaler_type scaler )
     base_width = DISPLAY_ASPECT_WIDTH;
   }
 
-  /* Allocate buffers on demand */
+  /* Allocate buffers on demand. Keep the source large enough for Timex
+     screens, including scaler margins, even when first used on a standard
+     machine: these buffers are reused across machine changes. */
   if( !rgb_data )
     rgb_data =
       libspectrum_new( libspectrum_byte,
-                       ( DISPLAY_SCREEN_HEIGHT + K_MARGIN * 2 ) * rgb_stride );
+                       ( 2 * DISPLAY_SCREEN_HEIGHT + K_MARGIN * 2 ) *
+                       rgb_stride );
 
   if( !scaled_data )
     scaled_data = libspectrum_new( libspectrum_byte,
@@ -173,7 +192,7 @@ screenshot_write( const char *filename, scaler_type scaler )
     return 1;
   }
 
-  png_init_io( png_ptr, f );
+  png_set_write_fn( png_ptr, f, screenshot_png_write, screenshot_png_flush );
 
   /* Make files as small as possible */
   png_set_compression_level( png_ptr, Z_BEST_COMPRESSION );
@@ -622,6 +641,95 @@ screenshot_scr_read( const char *filename )
   display_refresh_all();
 
   return error;
+}
+
+fuse_host_operation_result
+fuse_host_png_scaler_id( size_t index, const char **id )
+{
+  fuse_host_operation_result result = fuse_engine_check_operation();
+#ifdef USE_LIBPNG
+  scaler_type scaler;
+#else
+  (void)index;
+#endif
+  if( !id ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  *id = NULL;
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+#ifdef USE_LIBPNG
+  for( scaler = 0; scaler < SCALER_NUM; scaler++ ) {
+    if( screenshot_available_scalers( scaler ) && !index-- ) {
+      *id = scaler_id( scaler );
+      break;
+    }
+  }
+#endif
+  return FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_load_screenshot( fuse_screenshot_format format, const char *path )
+{
+  int error;
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  if( !path || !*path || ( format != FUSE_SCREENSHOT_SCR &&
+                           format != FUSE_SCREENSHOT_MLT ) )
+    return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+
+  fuse_engine_begin_operation();
+  fuse_emulation_pause();
+  error = format == FUSE_SCREENSHOT_SCR ? screenshot_scr_read( path ) :
+          screenshot_mlt_read( path );
+  fuse_emulation_unpause();
+  fuse_engine_end_operation();
+  return error ? FUSE_HOST_OPERATION_MEDIA_ERROR : FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_save_screenshot( fuse_screenshot_format format, const char *path,
+                           const char *png_scaler )
+{
+  int error;
+#ifdef USE_LIBPNG
+  scaler_type scaler = SCALER_NUM;
+#endif
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  if( !path || !*path ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  switch( format ) {
+  case FUSE_SCREENSHOT_SCR:
+  case FUSE_SCREENSHOT_MLT:
+    if( png_scaler ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+    break;
+  case FUSE_SCREENSHOT_PNG:
+    if( !png_scaler ||
+        !*png_scaler ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+#ifdef USE_LIBPNG
+    for( scaler = 0; scaler < SCALER_NUM; scaler++ ) {
+      if( screenshot_available_scalers( scaler ) &&
+          !strcmp( png_scaler, scaler_id( scaler ) ) ) break;
+    }
+    if( scaler == SCALER_NUM ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+    break;
+#else
+    return FUSE_HOST_OPERATION_MEDIA_ERROR;
+#endif
+  default:
+    return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  }
+
+  fuse_engine_begin_operation();
+  fuse_emulation_pause();
+  if( format == FUSE_SCREENSHOT_SCR ) error = screenshot_scr_write( path );
+  else if( format == FUSE_SCREENSHOT_MLT ) error = screenshot_mlt_write( path );
+#ifdef USE_LIBPNG
+  else error = screenshot_write( path, scaler );
+#else
+  else error = 1;
+#endif
+  fuse_emulation_unpause();
+  fuse_engine_end_operation();
+  return error ? FUSE_HOST_OPERATION_MEDIA_ERROR : FUSE_HOST_OPERATION_OK;
 }
 
 int

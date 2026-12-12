@@ -35,7 +35,6 @@ int
 tape_read_buffer( unsigned char *buffer, size_t length, libspectrum_id_t type,
 		  const char *filename, int autoload );
 
-int tape_close( void );
 int tape_rewind( void );
 int tape_select_block( size_t n );
 int tape_select_block_no_update( size_t n );
@@ -57,7 +56,10 @@ int tape_stop( void );
 int tape_is_playing( void );
 int tape_present( void );
 
-void tape_record_start( void );
+/* Zero when recording is active (including an already-active recorder),
+   nonzero if no tape object or RZX prevents starting. Existing UI callers may
+   ignore the result; RZX refusal retains its diagnostic. */
+int tape_record_start( void );
 int tape_record_stop( void );
 
 /* Call a user-supplied function for every block in the current tape */

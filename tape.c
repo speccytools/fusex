@@ -1,7 +1,7 @@
 /* tape.c: tape handling routines
    Copyright (c) 1999-2017 Philip Kendall, Darren Salt, Witold Filipczyk
    Copyright (c) 2015-2018 UB880D
-   Copyright (c) 2016-2021 Fredrick Meunier
+   Copyright (c) 2016-2021, 2026 Fredrick Meunier
    Copyright (c) 2026 Alberto Garcia
 
    This program is free software; you can redistribute it and/or modify
@@ -34,7 +34,10 @@
 
 #include "debugger/debugger.h"
 #include "event.h"
+#include "display.h"
 #include "fuse.h"
+#include "pokefinder/pokemem.h"
+#include "fuse-engine.h"
 #include "infrastructure/startup_manager.h"
 #include "loader.h"
 #include "machine.h"
@@ -57,6 +60,29 @@ libspectrum_tape *tape;
 
 /* Has the current tape been modified since it was last loaded/saved? */
 int tape_modified;
+
+typedef struct tape_replacement {
+  utils_file file;
+  char *filename;
+  libspectrum_id_t type;
+  int autoload, file_open;
+} tape_replacement;
+static tape_replacement pending_replacement;
+
+static void
+release_replacement( tape_replacement *replacement )
+{
+  utils_close_file( &replacement->file );
+  libspectrum_free( replacement->filename );
+  *replacement = (tape_replacement){ 0 };
+}
+
+void
+tape_invalidate_eject_request( void )
+{
+  fuse_engine_retire_decision( FUSE_DECISION_TAPE );
+  release_replacement( &pending_replacement );
+}
 
 /* Is the emulated tape deck playing? */
 int tape_playing;
@@ -153,6 +179,7 @@ static void
 tape_end( void )
 {
   if( tape_recording ) tape_record_stop();
+  tape_invalidate_eject_request();
   libspectrum_tape_free( tape );
   tape = NULL;
 }
@@ -177,28 +204,22 @@ tape_open( const char *filename, int autoload )
   int error;
 
   error = utils_read_file( filename, &file );
-  if( error ) return error;
-
-  error = tape_read_buffer( file.buffer, file.length, LIBSPECTRUM_ID_UNKNOWN,
-			    filename, autoload );
-  if( error ) { utils_close_file( &file ); return error; }
-
+  if( !error )
+    error = tape_read_buffer( file.buffer, file.length, LIBSPECTRUM_ID_UNKNOWN,
+                              filename, autoload );
   utils_close_file( &file );
 
-  return 0;
+  return error;
 }
 
-/* Use an already open tape file as the current tape */
-int
-tape_read_buffer( unsigned char *buffer, size_t length, libspectrum_id_t type,
-		  const char *filename, int autoload )
+/* Decode after the outgoing tape has been handled. */
+static int
+tape_install_buffer( unsigned char *buffer, size_t length, libspectrum_id_t type,
+                     const char *filename, int autoload )
 {
   int error;
 
-  if( libspectrum_tape_present( tape ) ) {
-    error = tape_close(); if( error ) return error;
-  }
-
+  tape_invalidate_eject_request();
   error = libspectrum_tape_read( tape, buffer, length, type, filename );
   if( error ) return error;
 
@@ -218,34 +239,41 @@ tape_read_buffer( unsigned char *buffer, size_t length, libspectrum_id_t type,
   return 0;
 }
 
-/* Close the active tape file */
 int
-tape_close( void )
+tape_read_buffer( unsigned char *buffer, size_t length, libspectrum_id_t type,
+                  const char *filename, int autoload )
 {
-  int error;
-  ui_confirm_save_t confirm;
-
-  if( tape_recording ) {
-    error = tape_record_stop();
+  if( libspectrum_tape_present( tape ) ) {
+    int error = ui_tape_close();
     if( error ) return error;
   }
+  return tape_install_buffer( buffer, length, type, filename, autoload );
+}
 
-  /* If the tape has been modified, check if we want to do this */
-  if( tape_modified ) {
+int
+tape_prepare_eject( fuse_media_decision_id *request )
+{
+  int error;
 
-    confirm =
-      ui_confirm_save( "Tape has been modified.\nDo you want to save it?" );
-    switch( confirm ) {
-
-    case UI_CONFIRM_SAVE_SAVE:
-      error = ui_tape_write(); if( error ) return error;
-      break;
-
-    case UI_CONFIRM_SAVE_DONTSAVE: break;
-    case UI_CONFIRM_SAVE_CANCEL: return 1;
-
-    }
+  *request = 0;
+  if( pending_replacement.filename ||
+      ( ( tape_modified || tape_recording ) &&
+        fuse_engine_pending_decision() != FUSE_DECISION_NONE &&
+        fuse_engine_pending_decision() != FUSE_DECISION_TAPE ) ) return 1;
+  if( tape_recording ) {
+    error = tape_record_stop(); if( error ) return error;
   }
+  if( tape_modified ) {
+    *request = fuse_engine_request_decision( FUSE_DECISION_TAPE );
+    if( !*request ) return 1;
+  }
+  return 0;
+}
+
+int
+tape_finish_eject( void )
+{
+  int error;
 
   /* Stop the tape if it's currently playing */
   if( tape_playing ) {
@@ -254,6 +282,7 @@ tape_close( void )
   }
 
   /* And then remove it from memory */
+  tape_invalidate_eject_request();
   error = libspectrum_tape_clear( tape );
   if( error ) return error;
 
@@ -265,6 +294,138 @@ tape_close( void )
   ui_tape_browser_update( UI_TAPE_BROWSER_NEW_TAPE, NULL );
 
   return 0;
+}
+
+int
+tape_request_insert( utils_file *file, const char *filename, libspectrum_id_t type,
+                     int autoload, int file_open, fuse_media_decision_id *request )
+{
+  if( libspectrum_tape_present( tape ) ) {
+    int error = tape_prepare_eject( request );
+    if( error ) return error;
+    if( *request ) {
+      pending_replacement.file = *file;
+      pending_replacement.filename = utils_safe_strdup( filename );
+      pending_replacement.type = type;
+      pending_replacement.autoload = autoload;
+      pending_replacement.file_open = file_open;
+      utils_file_init( file, NULL );
+      return 0;
+    }
+    error = tape_finish_eject();
+    if( error ) return error;
+  }
+  return tape_install_buffer( file->buffer, file->length, type, filename, autoload );
+}
+
+fuse_host_operation_result
+fuse_host_insert_tape_file( const char *filename, fuse_media_decision_id *request )
+{
+  fuse_host_operation_result result;
+  utils_file file;
+  int error;
+
+  if( !request ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  *request = 0;
+  result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  if( !filename || !*filename ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  if( fuse_engine_pending_decision() != FUSE_DECISION_NONE )
+    return FUSE_HOST_OPERATION_BUSY;
+
+  fuse_engine_begin_operation();
+  error = utils_read_file( filename, &file );
+  if( !error ) error = tape_request_insert( &file, filename, LIBSPECTRUM_ID_UNKNOWN,
+                                           0, 0, request );
+  if( error ) result = FUSE_HOST_OPERATION_MEDIA_ERROR;
+  else if( *request ) result = FUSE_HOST_OPERATION_NEEDS_DECISION;
+  utils_close_file( &file );
+  fuse_engine_end_operation();
+  return result;
+}
+
+fuse_host_operation_result
+fuse_host_request_tape_eject( fuse_media_decision_id *request )
+{
+  fuse_host_operation_result result;
+
+  if( !request ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  *request = 0;
+  result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+
+  fuse_engine_begin_operation();
+  if( pending_replacement.filename ||
+      ( fuse_engine_pending_decision() != FUSE_DECISION_NONE &&
+        fuse_engine_pending_decision() != FUSE_DECISION_TAPE ) ) {
+    result = FUSE_HOST_OPERATION_BUSY;
+  } else if( tape_prepare_eject( request ) ) {
+    result = FUSE_HOST_OPERATION_MEDIA_ERROR;
+  } else if( *request ) {
+    result = FUSE_HOST_OPERATION_NEEDS_DECISION;
+  } else if( tape_finish_eject() ) {
+    result = FUSE_HOST_OPERATION_MEDIA_ERROR;
+  }
+  fuse_engine_end_operation();
+  return result;
+}
+
+static fuse_host_operation_result
+resolve_eject( fuse_media_decision_id request, fuse_media_decision_choice choice,
+               const char *filename, int *write_error,
+               tape_replacement *replacement )
+{
+  fuse_host_operation_result result = fuse_engine_validate_decision(
+    FUSE_DECISION_TAPE, request, choice, filename, 1 );
+  *write_error = 0;
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+
+  if( replacement ) {
+    *replacement = pending_replacement;
+    pending_replacement = (tape_replacement){ 0 };
+  } else if( pending_replacement.filename ) {
+    return FUSE_HOST_OPERATION_BUSY;
+  }
+  tape_invalidate_eject_request();
+  if( choice == FUSE_MEDIA_DECISION_CANCEL ) return FUSE_HOST_OPERATION_CANCELLED;
+  if( choice == FUSE_MEDIA_DECISION_SAVE ) {
+    *write_error = tape_write( filename );
+    if( *write_error ) return FUSE_HOST_OPERATION_MEDIA_ERROR;
+  }
+  return FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+tape_resolve_eject( fuse_media_decision_id request, fuse_media_decision_choice choice,
+                    const char *filename, int *write_error )
+{
+  return resolve_eject( request, choice, filename, write_error, NULL );
+}
+
+fuse_host_operation_result
+fuse_host_answer_tape_eject( fuse_media_decision_id request,
+                            fuse_media_decision_choice choice, const char *filename )
+{
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  int write_error;
+  tape_replacement replacement = { 0 };
+
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  fuse_engine_begin_operation();
+  result = resolve_eject( request, choice, filename, &write_error, &replacement );
+  if( result == FUSE_HOST_OPERATION_OK &&
+      ( tape_finish_eject() ||
+        ( replacement.filename && tape_install_buffer( replacement.file.buffer,
+          replacement.file.length, replacement.type, replacement.filename,
+          replacement.autoload ) ) ) )
+    result = FUSE_HOST_OPERATION_MEDIA_ERROR;
+  if( replacement.file_open ) {
+    pokemem_find_pokfile( replacement.filename );
+    display_refresh_all();
+  }
+  release_replacement( &replacement );
+  fuse_engine_end_operation();
+  return result;
 }
 
 /* Rewind to block 0, if any */
@@ -348,6 +509,7 @@ tape_write( const char* filename )
   if( error ) { libspectrum_free( buffer ); return error; }
 
   tape_modified = 0;
+  tape_invalidate_eject_request();
   ui_tape_browser_update( UI_TAPE_BROWSER_MODIFIED, NULL );
 
   libspectrum_free( buffer );
@@ -622,4 +784,146 @@ tape_foreach( void (*function)( libspectrum_tape_block *block,
     function( block, user_data );
 
   return 0;
+}
+
+void
+fuse_tape_info_free( fuse_tape_info *info )
+{
+  size_t i;
+  if( !info ) return;
+  for( i = 0; i < info->block_count; i++ ) {
+    libspectrum_free( info->blocks[i].description );
+    libspectrum_free( info->blocks[i].details );
+  }
+  libspectrum_free( info->blocks );
+  libspectrum_free( info );
+}
+
+fuse_host_operation_result
+fuse_host_copy_tape_info( fuse_tape_info **info )
+{
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  fuse_tape_info *copy;
+  libspectrum_tape_iterator iterator;
+  libspectrum_tape_block *block;
+  size_t i;
+  if( !info )
+    return result == FUSE_HOST_OPERATION_OK ? FUSE_HOST_OPERATION_INVALID_ARGUMENT : result;
+  *info = NULL;
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  fuse_engine_begin_operation();
+  copy = libspectrum_new0( fuse_tape_info, 1 );
+  /* Local iterators only: never select or reset the active playback cursor. */
+  for( block = libspectrum_tape_iterator_init( &iterator, tape ); block;
+       block = libspectrum_tape_iterator_next( &iterator ) ) copy->block_count++;
+  if( copy->block_count )
+    copy->blocks = libspectrum_new0( fuse_tape_block_info, copy->block_count );
+  for( block = libspectrum_tape_iterator_init( &iterator, tape ), i = 0; block;
+       block = libspectrum_tape_iterator_next( &iterator ), i++ ) {
+    char description[80]; /* Existing GTK/widget/Win32 browser label bound. */
+    if( libspectrum_tape_block_description( description, sizeof(description), block ) ||
+        tape_block_details( &copy->blocks[i].details, block ) ) {
+      fuse_tape_info_free( copy );
+      fuse_engine_end_operation();
+      return FUSE_HOST_OPERATION_MEDIA_ERROR;
+    }
+    copy->blocks[i].description = utils_safe_strdup( description );
+  }
+  copy->present = !!tape_present();
+  copy->playing = !!tape_is_playing();
+  copy->recording = !!tape_recording;
+  copy->modified = !!tape_modified;
+  copy->current_block = tape_get_current_block();
+  fuse_engine_end_operation();
+  *info = copy;
+  return FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_toggle_tape_play( void )
+{
+  int error;
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  fuse_engine_begin_operation();
+  error = tape_toggle_play( 0 );
+  fuse_engine_end_operation();
+  return error ? FUSE_HOST_OPERATION_MEDIA_ERROR : FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_stop_tape( void )
+{
+  int error;
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  fuse_engine_begin_operation();
+  error = tape_stop();
+  fuse_engine_end_operation();
+  return error ? FUSE_HOST_OPERATION_MEDIA_ERROR : FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_rewind_tape( void )
+{
+  int error;
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  fuse_engine_begin_operation();
+  error = tape_rewind();
+  fuse_engine_end_operation();
+  return error ? FUSE_HOST_OPERATION_MEDIA_ERROR : FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_select_tape_block( int block )
+{
+  int error;
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  if( block < 0 ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  fuse_engine_begin_operation();
+  error = tape_select_block( block );
+  fuse_engine_end_operation();
+  return error ? FUSE_HOST_OPERATION_MEDIA_ERROR : FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_save_tape_file( const char *filename )
+{
+  int error;
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  if( !filename || !*filename ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  fuse_engine_begin_operation();
+  error = tape_write( filename );
+  fuse_engine_end_operation();
+  return error ? FUSE_HOST_OPERATION_MEDIA_ERROR : FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_start_tape_recording( void )
+{
+  int error;
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  /* Explicit pulse capture is the traps-disabled workflow. With traps on,
+     ROM SAVE appends decoded blocks automatically, without this command. */
+  if( settings_current.tape_traps ) return FUSE_HOST_OPERATION_MEDIA_ERROR;
+  fuse_engine_begin_operation();
+  error = tape_record_start();
+  fuse_engine_end_operation();
+  return error ? FUSE_HOST_OPERATION_MEDIA_ERROR : FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_stop_tape_recording( void )
+{
+  int error;
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  fuse_engine_begin_operation();
+  error = tape_record_stop();
+  fuse_engine_end_operation();
+  return error ? FUSE_HOST_OPERATION_MEDIA_ERROR : FUSE_HOST_OPERATION_OK;
 }

@@ -106,8 +106,16 @@ extern settings_info settings_current;
 extern settings_info settings_default;
 
 int settings_init( int *first_arg, int argc, char **argv );
+/* As settings_init(), but leaves the user's configuration file unread. */
+int settings_init_without_config( int *first_arg, int argc, char **argv );
+void settings_init_defaults( void );
 void settings_defaults( settings_info *settings );
 void settings_copy( settings_info *dest, settings_info *src );
+int settings_check_runtime( const settings_info *candidate, int legacy,
+                            int *update_peripherals, int *rom_only );
+int settings_equal( const settings_info *a, const settings_info *b );
+/* Replace an initialized, owned destination. */
+void settings_replace( settings_info *dest, const settings_info *src );
 
 #define SETTINGS_ROM_COUNT 32
 extern const char *settings_rom_name[ SETTINGS_ROM_COUNT ];
@@ -116,12 +124,22 @@ char **settings_get_rom_setting( settings_info *settings, size_t which,
 
 void settings_set_string( char **string_setting, const char *value );
 
+/* Clear owned strings; safe to repeat on an initialized/zeroed object. */
 int settings_free( settings_info *settings );
+
+/* End current settings once. Saving requires explicit caller authorization;
+   global XML lifetime belongs to the application, not the settings object. */
+void settings_end( int save );
+int settings_current_is_owned( void );
+void settings_dispose_current( void );
 
 int read_config_file( settings_info *settings );
 int settings_write_config( settings_info *settings );
+/* Write without the media files of the session that is ending */
+int settings_write_config_on_exit( settings_info *settings );
 
-void settings_register_startup( void );
+/* Preserve settings' teardown position while the caller supplies policy. */
+void settings_register_startup( void (*end_fn)( void ) );
 
 #endif				/* #ifndef FUSE_SETTINGS_H */
 CODE

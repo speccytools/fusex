@@ -26,8 +26,11 @@
 #include "config.h"
 
 #include <math.h>
+#include <stdint.h>
 
 #include "fuse.h"
+#include "fuse-engine.h"
+#include "display.h"
 #include "machine.h"
 #include "movie.h"
 #include "rzx.h"
@@ -70,6 +73,8 @@ static void start_recording( libspectrum_rzx *to_rzx, int competition_mode );
 static void autosave_prune( void );
 static void autosave_frame( void );
 static void autosave_reset( void );
+static GSList *get_rollback_list( libspectrum_rzx *from_rzx, int include_end );
+static int start_after_rollback( libspectrum_snap *snap );
 
 void
 rzx_recording_init( void )
@@ -99,6 +104,25 @@ rzx_add_snap( libspectrum_rzx *to_rzx, int automatic )
   }
 
   return 0;
+}
+
+int
+rzx_insert_snapshot( void )
+{
+  libspectrum_snap *snap;
+  int error;
+  if( !rzx_recording ) return 1;
+  libspectrum_rzx_stop_input( rzx );
+  snap = libspectrum_snap_alloc();
+  error = snapshot_copy_to( snap );
+  if( error ) {
+    libspectrum_snap_free( snap );
+    return error;
+  }
+  error = libspectrum_rzx_add_snap( rzx, snap, 0 );
+  if( error ) libspectrum_snap_free( snap );
+  libspectrum_rzx_start_input( rzx, tstates );
+  return error;
 }
 
 int rzx_start_recording( const char *filename, int embed_snapshot )
@@ -134,6 +158,9 @@ int rzx_stop_recording( void )
   libspectrum_error libspec_error; int error;
 
   if( !rzx_recording ) return 0;
+
+  /* A parked host rollback borrows a snapshot from this recording. */
+  snapshot_cancel_rzx_rollback();
 
   /* Stop recording data */
   rzx_recording = 0;
@@ -257,6 +284,116 @@ rzx_continue_recording( const char *filename )
   start_recording( rzx, 0 );
 
   return 0;
+}
+
+static struct {
+  libspectrum_rzx *recording;
+  char *filename;
+  int embed_snapshot;
+} pending_recording;
+
+void
+rzx_cancel_pending_recording( void )
+{
+  if( pending_recording.recording )
+    libspectrum_rzx_free( pending_recording.recording );
+  libspectrum_free( pending_recording.filename );
+  pending_recording.recording = NULL;
+  pending_recording.filename = NULL;
+}
+
+int
+rzx_finish_requested_recording( int error )
+{
+  if( !error ) {
+    if( pending_recording.recording ) {
+      rzx = pending_recording.recording;
+      rzx_filename = pending_recording.filename;
+      pending_recording.recording = NULL;
+      pending_recording.filename = NULL;
+      start_recording( rzx, 0 );
+    } else {
+      error = rzx_start_recording( pending_recording.filename,
+                                   pending_recording.embed_snapshot );
+    }
+  }
+  rzx_cancel_pending_recording();
+  return error;
+}
+
+static int
+read_recording_to_continue( const char *filename, libspectrum_snap **snap )
+{
+  utils_file file;
+  libspectrum_rzx_iterator last;
+  int error = utils_read_file( filename, &file );
+  if( !error ) {
+    pending_recording.recording = libspectrum_rzx_alloc();
+    error = libspectrum_rzx_read( pending_recording.recording, file.buffer,
+                                  file.length );
+  }
+  utils_close_file( &file );
+  if( error ) return error;
+  last = libspectrum_rzx_iterator_last( pending_recording.recording );
+  *snap = last ? libspectrum_rzx_iterator_get_snap( last ) : NULL;
+  return *snap ? 0 : 1;
+}
+
+static fuse_host_operation_result
+request_recording_restore( const char *snapshot, const char *filename,
+                           int embed_snapshot, fuse_open_request *request )
+{
+  fuse_host_operation_result result;
+  libspectrum_snap *snap = NULL;
+  int error = 0;
+
+  if( !request ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  *request = (fuse_open_request){ 0 };
+  result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  if( !filename || !*filename || ( snapshot && !*snapshot ) ||
+      ( embed_snapshot != 0 && embed_snapshot != 1 ) )
+    return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  if( fuse_engine_pending_decision() != FUSE_DECISION_NONE ||
+      rzx_recording || rzx_playback || tape_recording )
+    return FUSE_HOST_OPERATION_BUSY;
+
+  fuse_engine_begin_operation();
+  fuse_emulation_pause();
+  pending_recording.filename = utils_safe_strdup( filename );
+  pending_recording.embed_snapshot = embed_snapshot;
+  if( !snapshot ) error = read_recording_to_continue( filename, &snap );
+  if( !error ) error = snapshot_request_rzx_recording( snap, snapshot,
+                                                       request );
+  if( !request->id ) {
+    error = rzx_finish_requested_recording( error );
+    if( !error ) display_refresh_all();
+  }
+  fuse_emulation_unpause();
+  fuse_engine_end_operation();
+  if( error ) return FUSE_HOST_OPERATION_MEDIA_ERROR;
+  return request->id ? FUSE_HOST_OPERATION_NEEDS_DECISION :
+         FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_record_rzx_from_snapshot( const char *snapshot, const char *filename,
+                                    int embed_snapshot,
+                                    fuse_open_request *request )
+{
+  if( !snapshot ) {
+    if( request ) *request = (fuse_open_request){ 0 };
+    return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  }
+  return request_recording_restore( snapshot, filename, embed_snapshot,
+                                    request );
+}
+
+fuse_host_operation_result
+fuse_host_continue_rzx_recording( const char *filename,
+                                  fuse_open_request *request )
+{
+  return request_recording_restore( NULL, filename, 0, request );
 }
 
 int
@@ -495,6 +632,12 @@ int rzx_store_byte( libspectrum_byte value )
 GSList*
 rzx_get_rollback_list( libspectrum_rzx *from_rzx )
 {
+  return get_rollback_list( from_rzx, 1 );
+}
+
+static GSList*
+get_rollback_list( libspectrum_rzx *from_rzx, int include_end )
+{
   libspectrum_rzx_iterator it;
   GSList *rollback_points;
   size_t frames;
@@ -513,7 +656,7 @@ rzx_get_rollback_list( libspectrum_rzx *from_rzx )
 
     case LIBSPECTRUM_RZX_SNAPSHOT_BLOCK:
       rollback_points = g_slist_append( rollback_points,
-					GINT_TO_POINTER( frames ) );
+                                        (void *)(uintptr_t)frames );
       break;
 
     default:
@@ -524,9 +667,9 @@ rzx_get_rollback_list( libspectrum_rzx *from_rzx )
   }
 
   /* Add the final IRB in, if any */
-  if( frames )
+  if( include_end && frames )
     rollback_points = g_slist_append( rollback_points,
-				      GINT_TO_POINTER( frames ) );
+                                      (void *)(uintptr_t)frames );
 
   return rollback_points;
 }
@@ -539,6 +682,12 @@ rzx_start_after_rollback( libspectrum_snap *snap )
   autosave_pending = 0;
 
   error = snapshot_copy_from( snap );
+  return rzx_finish_rollback( error );
+}
+
+int
+rzx_finish_rollback( int error )
+{
   if( error ) return error;
 
   libspectrum_rzx_start_input( rzx, tstates );
@@ -567,6 +716,97 @@ rzx_rollback( void )
   return 0;
 }
 
+static fuse_host_operation_result
+check_host_rollback( void )
+{
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  if( fuse_engine_pending_decision() != FUSE_DECISION_NONE )
+    return FUSE_HOST_OPERATION_BUSY;
+  if( !rzx_recording || rzx_competition_mode )
+    return FUSE_HOST_OPERATION_MEDIA_ERROR;
+  return FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_copy_rzx_rollback_points( size_t **frames, size_t *count )
+{
+  GSList *points, *item;
+  size_t i = 0;
+  fuse_host_operation_result result;
+  if( !frames || !count ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  *frames = NULL;
+  *count = 0;
+  result = check_host_rollback();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  points = get_rollback_list( rzx, 0 );
+  *count = g_slist_length( points );
+  if( *count ) *frames = libspectrum_new( size_t, *count );
+  for( item = points; item; item = item->next )
+    (*frames )[i++] = (size_t)(uintptr_t)item->data;
+  g_slist_free( points );
+  return FUSE_HOST_OPERATION_OK;
+}
+
+static fuse_host_operation_result
+host_rollback( int latest, size_t point, fuse_open_request *request )
+{
+  libspectrum_snap *snap = NULL;
+  libspectrum_rzx_iterator it;
+  size_t remaining = point;
+  fuse_host_operation_result result;
+  int error;
+
+  if( !request ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  *request = (fuse_open_request){ 0 };
+  result = check_host_rollback();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+
+  /* Validate before truncating. Changing machines stops the recording and
+     would invalidate its borrowed snapshot. */
+  for( it = libspectrum_rzx_iterator_begin( rzx ); it;
+       it = libspectrum_rzx_iterator_next( it ) ) {
+    if( libspectrum_rzx_iterator_get_type( it ) !=
+        LIBSPECTRUM_RZX_SNAPSHOT_BLOCK )
+      continue;
+    if( latest || !remaining ) snap = libspectrum_rzx_iterator_get_snap( it );
+    if( !latest && !remaining ) break;
+    if( !latest ) remaining--;
+  }
+  if( !snap ) return latest ? FUSE_HOST_OPERATION_MEDIA_ERROR :
+           FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  if( libspectrum_snap_machine( snap ) != machine_current->machine )
+    return FUSE_HOST_OPERATION_MEDIA_ERROR;
+
+  fuse_engine_begin_operation();
+  fuse_emulation_pause();
+  error = latest ? libspectrum_rzx_rollback( rzx, &snap ) :
+          libspectrum_rzx_rollback_to( rzx, &snap, point );
+  if( !error ) {
+    autosave_pending = 0;
+    error = snapshot_request_rzx_rollback( snap, request );
+    if( !request->id ) error = rzx_finish_rollback( error );
+  }
+  if( !error && !request->id ) display_refresh_all();
+  fuse_emulation_unpause();
+  fuse_engine_end_operation();
+  if( error ) return FUSE_HOST_OPERATION_MEDIA_ERROR;
+  return request->id ? FUSE_HOST_OPERATION_NEEDS_DECISION :
+         FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_rollback_rzx( fuse_open_request *request )
+{
+  return host_rollback( 1, 0, request );
+}
+
+fuse_host_operation_result
+fuse_host_rollback_rzx_to( size_t point, fuse_open_request *request )
+{
+  return host_rollback( 0, point, request );
+}
+
 int
 rzx_rollback_to( void )
 {
@@ -574,7 +814,7 @@ rzx_rollback_to( void )
   libspectrum_snap *snap;
   int which, error;
 
-  rollback_points = rzx_get_rollback_list( rzx );
+  rollback_points = get_rollback_list( rzx, 1 );
 
   which = ui_get_rollback_point( rollback_points );
 

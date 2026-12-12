@@ -38,6 +38,8 @@ extern libspectrum_dword gtkdisplay_colours[ DISPLAY_COLOURS ];
 
 void gtkdisplay_update_geometry( void );
 void gtkdisplay_get_window_size( int *width, int *height );
+/* Terminal UI cleanup, separate from machine-switch display teardown. */
+void gtkdisplay_end( void );
 
 /*
  * Keyboard routines (gtkkeyboard.c)

@@ -29,5 +29,8 @@ void simpleide_reset( int hard_reset );
 int simpleide_insert( const char *filename, libspectrum_ide_unit unit );
 int simpleide_commit( libspectrum_ide_unit unit );
 int simpleide_eject( libspectrum_ide_unit unit );
+int simpleide_backing_attached( libspectrum_ide_unit unit );
+int simpleide_dirty( libspectrum_ide_unit unit );
+int simpleide_eject_authorized( libspectrum_ide_unit unit, int save );
 
 #endif                 /* #ifndef FUSE_SIMPLEIDE_H */

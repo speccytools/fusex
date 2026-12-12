@@ -23,15 +23,21 @@
 
 EXTRA_DIST += \
               hacking/audio-pacing.md \
+              unittests/integration/check-host-consumers.sh \
               hacking/code_beautifiers.txt \
               hacking/coding_style.txt \
               hacking/display-timing.txt \
               hacking/cvs-tags \
               hacking/implementation_notes.txt \
               hacking/input.txt \
+              examples/host-consumer.mk \
+              hacking/host-migration.md \
+              hacking/embedding-reference.md \
+              hacking/libspectrum-filesystem.md \
               hacking/metrics.txt \
               hacking/peripheral_tests.txt \
               hacking/releasing.md \
+              examples/sdl-loop-host.c \
               hacking/sound.txt \
               hacking/spectranet.txt \
               hacking/tc2048_tech_notes.txt \
@@ -39,4 +45,5 @@ EXTRA_DIST += \
               hacking/unittests.txt \
               hacking/ui.txt \
               hacking/uncrustify.cfg \
-              hacking/valgrind.supp
+              hacking/valgrind.supp \
+              examples/worker-loop-host.c

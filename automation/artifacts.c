@@ -331,6 +331,13 @@ write_error_json( automation_json *json, const char *name, const char *stage,
 }
 
 void
+automation_artifacts_screen_error( const char *message )
+{
+  screen_written = 0;
+  screen_error = message;
+}
+
+void
 automation_artifacts_write_json( automation_json *json )
 {
   write_screen_json( json );
@@ -349,6 +356,11 @@ automation_artifacts_end( void )
 {
   libspectrum_free( screen_rgb );
   libspectrum_free( pcm );
+  screen_rgb = NULL;
+  screen_width = screen_height = 0;
+  pcm = NULL;
+  pcm_count = pcm_capacity = 0;
+  audio_initialized = 0;
 }
 
 #endif

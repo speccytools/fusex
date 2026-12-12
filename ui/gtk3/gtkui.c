@@ -37,6 +37,7 @@
 
 #include "debugger/debugger.h"
 #include "fuse.h"
+#include "infrastructure/startup_test.h"
 #include "gtkinternals.h"
 #include "keyboard.h"
 #include "machine.h"
@@ -67,6 +68,8 @@ static GtkWidget *header_bar;
 
 /* The button in the header bar which shows the menu */
 static GtkWidget *menu_button;
+
+static int resources_owned;
 
 /* Wait until the window has reached its final size before applying
    fullscreen changes. See gtkui_window_configure() for more details */
@@ -336,11 +339,15 @@ ui_init( int *argc, char ***argv )
 
   g_set_prgname( FUSE_APP_ID );
 
-  gtk_init(argc,argv);
+  if( !gtk_init_check( argc, argv ) ) {
+    fprintf( stderr, "%s: could not initialize GTK display\n", fuse_progname );
+    return 1;
+  }
 
   gtkui_follow_desktop_color_scheme();
 
   g_resources_register( gtkui_get_resource() );
+  resources_owned = 1;
 
   /* The application is what holds the menu accelerators; Fuse runs its own
      main loop, so it is registered but never run */
@@ -349,12 +356,13 @@ ui_init( int *argc, char ***argv )
   if( !g_application_register( G_APPLICATION( gtkui_app ), NULL, NULL ) ) {
     fprintf(stderr,"%s: couldn't register the application at %s:%d\n",
 	    fuse_progname,__FILE__,__LINE__);
-    return 1;
+    goto failed;
   }
 
   gtkui_window = gtk_application_window_new( gtkui_app );
   gtk_application_window_set_show_menubar( GTK_APPLICATION_WINDOW( gtkui_window ),
                                            FALSE );
+  if( FUSE_STARTUP_FAIL( "gtk.window" ) ) goto failed;
 
 #ifdef FUSE_ICON_AVAILABLE
   gtk_window_set_icon_name( GTK_WINDOW( gtkui_window ), FUSE_APP_ID );
@@ -398,8 +406,9 @@ ui_init( int *argc, char ***argv )
   if( !menu ) {
     fprintf(stderr,"%s: couldn't make menus %s:%d\n",
 	    fuse_progname,__FILE__,__LINE__);
-    return 1;
+    goto failed;
   }
+  if( FUSE_STARTUP_FAIL( "gtk.menu" ) ) goto failed;
 
   gtkui_make_header_bar( menu );
 
@@ -407,7 +416,7 @@ ui_init( int *argc, char ***argv )
   if(!gtkui_drawing_area) {
     fprintf(stderr,"%s: couldn't create drawing area at %s:%d\n",
 	    fuse_progname,__FILE__,__LINE__);
-    return 1;
+    goto failed;
   }
 
   /* Set minimum size for drawing area */
@@ -435,6 +444,10 @@ ui_init( int *argc, char ***argv )
   ui_mouse_present = 1;
 
   return 0;
+
+failed:
+  ui_end();
+  return 1;
 }
 
 static void
@@ -593,8 +606,26 @@ ui_event(void)
 int
 ui_end(void)
 {
-  /* Don't display the window whilst doing all this! */
-  gtk_widget_hide( gtkui_window );
+  /* Stop callbacks before destroying widgets after machine teardown. */
+  gtkdisplay_end();
+  if( gtkui_window ) {
+    g_signal_handlers_disconnect_by_func( gtkui_window, gtkui_delete, NULL );
+    g_signal_handlers_disconnect_by_func( gtkui_window, gtkkeyboard_keypress, NULL );
+    g_signal_handlers_disconnect_by_func( gtkui_window, gtkkeyboard_keyrelease, NULL );
+    g_signal_handlers_disconnect_by_func( gtkui_window, gtkui_lose_focus, NULL );
+    g_signal_handlers_disconnect_by_func( gtkui_window, gtkui_gain_focus, NULL );
+    g_signal_handlers_disconnect_by_func( gtkui_window, gtkui_window_state, NULL );
+    g_signal_handlers_disconnect_by_func( gtkui_window, gtkui_window_configure, NULL );
+    g_signal_handlers_disconnect_by_func( gtkui_window, gtkui_drag_data_received, NULL );
+    gtk_widget_hide( gtkui_window );
+  }
+  if( menu_button ) {
+    GtkMenu *menu = gtk_menu_button_get_popup( GTK_MENU_BUTTON( menu_button ) );
+    if( menu )
+      g_signal_handlers_disconnect_by_func( menu, gtkui_menu_deactivate, NULL );
+  }
+  if( gtkui_window ) gtk_widget_destroy( gtkui_window );
+  gtkui_window = gtkui_drawing_area = header_bar = menu_button = NULL;
 
   g_clear_object( &menu_builder );
   g_clear_object( &gtkui_app );
@@ -604,7 +635,11 @@ ui_end(void)
     menu_item_states = NULL;
   }
 
-  g_resources_unregister( gtkui_get_resource() );
+  if( resources_owned ) {
+    resources_owned = 0;
+    g_resources_unregister( gtkui_get_resource() );
+  }
+  ui_mouse_present = 0;
 
   g_clear_object( &settings_portal );
   g_clear_object( &interface_settings );

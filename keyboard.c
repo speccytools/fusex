@@ -32,6 +32,7 @@
 
 #include "infrastructure/startup_manager.h"
 #include "input.h"
+#include "keyboard_refresh.h"
 #include "keyboard.h"
 #include "ui/ui.h"
 
@@ -341,13 +342,16 @@ keyboard_register_startup( void )
   };
   startup_manager_register( STARTUP_MANAGER_MODULE_KEYBOARD, dependencies,
                             ARRAY_SIZE( dependencies ), keyboard_init,
-                            keyboard_end, NULL );
+                            NULL, keyboard_end );
 }
 
 libspectrum_byte
 keyboard_read( libspectrum_byte porth )
 {
-  libspectrum_byte data = 0xff; int i;
+  libspectrum_byte data = 0xff;
+  int i;
+
+  if( keyboard_refresh_enabled ) keyboard_refresh_before_read( porth );
 
   for( i=0; i<KEYBOARD_HALFROWS; i++,porth>>=1 ) {
     int source;

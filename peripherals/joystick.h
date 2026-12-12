@@ -27,6 +27,12 @@
 #define FUSE_JOYSTICK_H
 
 #include "libspectrum.h"
+#include "fuse-joystick.h"
+
+joystick_type_t joystick_snapshot_type( libspectrum_joystick type );
+/* Optional three outputs (joystick 1, joystick 2, keyboard), borrowed only
+   during the snapshot module enable pass. NULL selects legacy handling. */
+void joystick_snapshot_set_outputs( const joystick_type_t *outputs );
 
 /* Number of joysticks known about & initialised */
 extern int joysticks_supported;
@@ -37,22 +43,6 @@ void joystick_register_startup( void );
 
 /* A constant to identify the joystick emulated via the keyboard */
 #define JOYSTICK_KEYBOARD 2
-
-typedef enum joystick_type_t {
-
-  JOYSTICK_TYPE_NONE = 0,
-  
-  JOYSTICK_TYPE_CURSOR,
-  JOYSTICK_TYPE_KEMPSTON,
-  JOYSTICK_TYPE_SINCLAIR_1,
-  JOYSTICK_TYPE_SINCLAIR_2,
-  JOYSTICK_TYPE_TIMEX_1,
-  JOYSTICK_TYPE_TIMEX_2,
-  JOYSTICK_TYPE_FULLER,
-
-} joystick_type_t;
-
-#define JOYSTICK_TYPE_COUNT 8
 
 extern const char *joystick_name[];
 extern const char *joystick_connection[];
@@ -71,6 +61,9 @@ typedef enum joystick_button {
 /* Called whenever the (Spectrum) joystick is moved or the fire button
    pressed */
 int joystick_press( int which, joystick_button button, int press );
+/* Clear direct interface button masks without mapping or UI dispatch.
+   Keyboard-mapped joystick effects must be released separately. */
+void joystick_clear_interfaces( void );
 
 /* Interface-specific read functions */
 libspectrum_byte joystick_kempston_read ( libspectrum_word port,

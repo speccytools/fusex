@@ -196,8 +196,8 @@ _fuse()
             --composite-filter-sharpness --compress-rzx
             --confirm-actions --covox
             --debugger-command --detect-loader --didaktik80
-            --didaktik80disk --disciple --discipledisk --disk-ask-merge
-            --disk-try-merge --divide --divide-masterfile
+            --didaktik80disk --disciple --discipledisk --disciple-inhibit
+            --disk-ask-merge --disk-try-merge --divide --divide-masterfile
             --divide-slavefile --divide-write-protect --divmmc --divmmc-file
             --divmmc-write-protect --dock
             --doublescan-mode --drive-40-max-track
@@ -216,14 +216,14 @@ _fuse()
             --joystick-1-fire-9 --joystick-1-fire-10
             --joystick-1-fire-11 --joystick-1-fire-12
             --joystick-1-fire-13 --joystick-1-fire-14
-            --joystick-1-fire-15 --joystick-1-output
+            --joystick-1-fire-15 --joystick-1-invert-y --joystick-1-output
             --joystick-2-fire-1 --joystick-2-fire-2
             --joystick-2-fire-3 --joystick-2-fire-4 --joystick-2-fire-5
             --joystick-2-fire-6 --joystick-2-fire-7 --joystick-2-fire-8
             --joystick-2-fire-9 --joystick-2-fire-10
             --joystick-2-fire-11 --joystick-2-fire-12
             --joystick-2-fire-13 --joystick-2-fire-14
-            --joystick-2-fire-15 --joystick-2-output
+            --joystick-2-fire-15 --joystick-2-invert-y --joystick-2-output
             --joystick-keyboard-down --joystick-keyboard-fire
             --joystick-keyboard-left --joystick-keyboard-output
             --joystick-keyboard-right --joystick-keyboard-up
@@ -240,11 +240,12 @@ _fuse()
             --no-bw-tv --no-cmos-z80 --no-competition-mode
             --no-compress-rzx --no-confirm-actions --no-covox
             --no-detect-loader
-            --no-didaktik80 --no-disciple --no-disk-ask-merge
+            --no-didaktik80 --no-disciple --no-disciple-inhibit --no-disk-ask-merge
             --no-divide --no-divide-write-protect --no-divmmc
             --no-divmmc-write-protect --no-embed-snapshot
             --no-fastload --no-fuller --no-full-screen --no-interface1
-            --no-interface2 --no-issue2 --no-joystick-prompt
+            --no-interface2 --no-issue2 --no-joystick-1-invert-y
+            --no-joystick-2-invert-y --no-joystick-prompt
             --no-kempston --no-kempston-mouse --no-keyboard-arrows-shifted
             --no-late-timings --no-loading-sound --no-mdr-random-len
             --no-melodik --no-mouse-swap-buttons --no-movie-stop-after-rzx

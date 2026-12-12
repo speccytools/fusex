@@ -179,8 +179,16 @@ command:   BASE number { debugger_output_base = $2; }
 	 | CONTINUE { debugger_run(); }
 	 | DEBUGGER_DELETE { debugger_breakpoint_remove_all(); }
 	 | DEBUGGER_DELETE number { debugger_breakpoint_remove( $2 ); }
-	 | DISASSEMBLE number { ui_debugger_disassemble( $2 ); }
-	 | EXIT expressionornull { debugger_exit_emulator( $2 ); }
+	 | DISASSEMBLE number { debugger_command_disassemble( $2 ); }
+	 | EXIT expressionornull {
+#ifdef UI_COCOA
+	     /* The Cocoa main thread does not hear of an exit in time. */
+	     yyerror( "exit is unavailable in the macOS app" );
+	     YYERROR;
+#else
+	     debugger_exit_emulator( $2 );
+#endif
+	   }
 	 | FINISH   { debugger_breakpoint_exit(); }
 	 | DEBUGGER_IGNORE NUMBER number {
 	     debugger_breakpoint_ignore( $2, $3 );

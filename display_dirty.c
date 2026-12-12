@@ -248,6 +248,10 @@ copy_critical_region_line( int y, int x, int end )
 static void
 copy_critical_region( int beam_x, int beam_y )
 {
+  /* The region only moves forward; a beam behind it, as after the T-state
+     count is set back, has nothing to copy */
+  if( beam_y < critical_region_y ) return;
+
   if( critical_region_y == beam_y ) {
 
     copy_critical_region_line( critical_region_y, critical_region_x, beam_x );

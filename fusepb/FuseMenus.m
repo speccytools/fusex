@@ -37,6 +37,7 @@
 #include "settings.h"
 #include "simpleide.h"
 #include "tape.h"
+#include "peripherals/disk/drive.h"
 #include "uimedia.h"
 #include "zxatasp.h"
 #include "zxcf.h"
@@ -51,9 +52,9 @@ menu_check_media_changed( void )
 {
   int confirm, i;
 
-  confirm = tape_close(); if( confirm ) return 1;
+  confirm = ui_tape_close(); if( confirm ) return 1;
 
-  confirm = ui_media_drive_eject_all();
+  confirm = disk_drive_eject_all();
   if( confirm ) return 1;
   
   for( i = 0; i < 8; i++ ) {

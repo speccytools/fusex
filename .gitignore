@@ -5,6 +5,7 @@
 .grepai
 .vscode
 /aclocal.m4
+/ar-lib
 /autom4te.cache
 /compile
 /config.cache
@@ -54,6 +55,8 @@
 /missing
 /mkinstalldirs
 *.o
+*.lo
+*.la
 /options.h
 /roms/didaktik80.rom
 /roms/if1-2.rom
@@ -97,6 +100,17 @@ tags
 /unittests/blippreviewtest
 /unittests/coreaudiofilltest
 /unittests/displaytest
+/unittests/floatingbus-output/
+/unittests/inputdispatchtest
+/unittests/inputrefreshtest
+/unittests/keyboardrefreshtest
+/unittests/legacyenginelinktest
+/unittests/legacyenginesourcetest
+/unittests/startupmanagertest
+/unittests/startupownershiptest
+/unittests/startupunwindtest
+/unittests/sdl2eventstest
+/tools/__pycache__/
 /unittests/pcm_fifotest
 /unittests/sfifotest
 /unittests/silencenoisetest

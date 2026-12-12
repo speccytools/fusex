@@ -19,11 +19,9 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "libspectrum.h"
 
-#include "compat.h"
 #include "event.h"
 #include "fuse.h"
 #include "machine.h"
@@ -36,7 +34,7 @@
 #include "spectrum.h"
 #include "tape.h"
 #include "tape_internals.h"
-#include "utils.h"
+#include "ui/ui.h"
 #include "z80/z80.h"
 #include "z80/z80_macros.h"
 
@@ -702,7 +700,7 @@ tape_record_lifecycle_unittest( void )
     if( action == 0 ) error |= machine_reset( 0 );
     else if( action == 1 ) error |= machine_select( LIBSPECTRUM_MACHINE_128 );
     else if( action == 2 ) error |= snapshot_copy_from( snap );
-    else error |= tape_close();
+    else error |= ui_tape_close();
     error |= tape_recording;
     block = libspectrum_tape_current_block( tape );
     if( action == 3 ) error |= libspectrum_tape_present( tape );
@@ -722,112 +720,11 @@ tape_record_lifecycle_unittest( void )
   return error;
 }
 
-/* Complete normal frame processing between observations. The DI/HALT return
-   stub keeps the result stable for the remainder of the final frame. */
-static int
-run_rom_tape_routine( libspectrum_word pc )
-{
-  unsigned int frames;
-  writebyte_internal( 0x9000, 0xf3 ); /* DI */
-  writebyte_internal( 0x9001, 0x76 ); /* HALT */
-  SP = 0xaffc;
-  writebyte_internal( SP, 0x00 );
-  writebyte_internal( SP + 1, 0x90 );
-  PC = pc;
-  z80.halted = z80.iff1 = z80.iff2 = 0;
-  for( frames = 0; frames < 1200; frames++ ) {
-    spectrum_do_frame();
-    if( z80.halted && PC == 0x9001 ) return 0;
-  }
-  printf( "ROM tape routine %04x timed out at PC=%04x tstates=%u BC=%04x HL=%04x RZX=%d/%d\n",
-          pc, PC, tstates, BC, HL, rzx_playback, rzx_recording );
-  return 1;
-}
-
-static int
-tape_record_rom_roundtrip_unittest( void )
-{
-  static const libspectrum_byte payload[] = {
-    0x00, 0xff, 0x55, 0xaa, 0x01, 0x80, 0xfe, 0x7f,
-    0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x10
-  };
-  libspectrum_snap *saved_snapshot = libspectrum_snap_alloc();
-  libspectrum_tape *saved_tape = tape, *captured = NULL, *loaded = NULL;
-  libspectrum_byte *buffer = NULL;
-  size_t length, i;
-  int saved_traps = settings_current.tape_traps;
-  int saved_acceleration = settings_current.accelerate_loader;
-  int saved_detection = settings_current.detect_loader;
-  int saved_fastload = settings_current.fastload;
-  int saved_modified = tape_modified;
-  int error = snapshot_copy_to( saved_snapshot ), model;
-  settings_current.tape_traps = settings_current.accelerate_loader = 0;
-  settings_current.detect_loader = settings_current.fastload = 0;
-  for( model = 0; model < 2 && !error; model++ ) {
-    error = machine_select( model ? LIBSPECTRUM_MACHINE_128 : LIBSPECTRUM_MACHINE_48 );
-    if( error ) break;
-    if( model ) writeport_internal( 0x7ffd, 0x10 ); /* 128K's 48 BASIC ROM */
-    captured = libspectrum_tape_alloc();
-    loaded = libspectrum_tape_alloc();
-    tape = captured;
-    tape_record_set_tape( captured );
-    for( i = 0; i < sizeof( payload ); i++ )
-      writebyte_internal( 0x8000 + i, payload[i] );
-    IX = 0x8000;
-    DE = sizeof( payload );
-    IY = 0x5c3a;
-    AF = 0xff00;
-    tape_record_start();
-    error |= run_rom_tape_routine( 0x04c2 ); /* SA-BYTES */
-    error |= tape_record_stop();
-    /* Capturing real MIC transitions must not have inserted a ROM data
-       block through a trap. */
-    if( !error ) {
-      libspectrum_tape_block *block = libspectrum_tape_current_block( captured );
-      error |= !block;
-      if( block ) error |= libspectrum_tape_block_type( block ) !=
-                           LIBSPECTRUM_TAPE_BLOCK_PULSE_SEQUENCE;
-    }
-    length = 0;
-    buffer = NULL;
-    if( !error ) error = libspectrum_tape_write( &buffer, &length, captured,
-                                                LIBSPECTRUM_ID_TAPE_PZX );
-    if( !error ) error = libspectrum_tape_read( loaded, buffer, length,
-                                               LIBSPECTRUM_ID_TAPE_PZX, NULL );
-    libspectrum_free( buffer );
-    buffer = NULL;
-    tape = loaded;
-    tape_record_set_tape( loaded );
-    for( i = 0; i < sizeof( payload ); i++ ) writebyte_internal( 0x8000 + i, 0 );
-    IX = 0x8000;
-    DE = sizeof( payload );
-    AF = 0xff01; /* expected flag FF, carry set selects LOAD rather than VERIFY */
-    if( !error ) error = tape_play( 0 );
-    if( !error ) error = run_rom_tape_routine( 0x0556 ); /* LD-BYTES */
-    if( !error ) {
-      error |= !( F & 1 ) || DE != 0 || IX != 0x8000 + sizeof( payload );
-      for( i = 0; i < sizeof( payload ); i++ )
-        error |= readbyte_internal( 0x8000 + i ) != payload[i];
-    }
-    tape_stop();
-    libspectrum_tape_free( captured );
-    libspectrum_tape_free( loaded );
-    captured = loaded = NULL;
-    tape = saved_tape;
-    tape_record_set_tape( tape );
-  }
-  tape = saved_tape;
-  tape_record_set_tape( tape );
-  error |= snapshot_copy_from( saved_snapshot );
-  libspectrum_snap_free( saved_snapshot );
-  settings_current.tape_traps = saved_traps;
-  settings_current.accelerate_loader = saved_acceleration;
-  settings_current.detect_loader = saved_detection;
-  settings_current.fastload = saved_fastload;
-  tape_modified = saved_modified;
-  if( error ) printf( "ROM SAVE/PZX/LOAD round trip failed\n" );
-  return error;
-}
+/* Execute the real CPU/event paths, with a bounded deadline and a DI/HALT
+   return stub. Poll events only bound observation latency; they do not
+   manufacture tape edges or replace normal frame processing. */
+/* The ROM SAVE/PZX/LOAD roundtrip runs in the READY-state host runner's
+   rom-tape-roundtrip scenario, with RAM-backed media and public frame turns. */
 
 static int
 tape_record_rzx_exclusion_unittest( void )
@@ -999,41 +896,24 @@ done:
 }
 
 static int
-tape_select_rewind_write_unittest( void )
+tape_select_internal_unittest( void )
 {
-  char filename[ PATH_MAX ];
   libspectrum_tape *saved_tape = tape;
-  libspectrum_tape *test_tape = NULL, *read_back = NULL;
+  libspectrum_tape *test_tape = NULL;
   libspectrum_tape_block *rom = NULL, *pause = NULL;
-  libspectrum_tape_block *block;
-  libspectrum_tape_iterator iterator;
   libspectrum_byte *data = NULL;
-  utils_file file;
   int saved_modified = tape_modified;
   int saved_blocked = tape_autoplay_blocked;
   int saved_resume = trap_resume_pending;
   char *saved_autoload = settings_current.phantom_typist_mode;
-  int fd, length;
-  int file_created = 0;
   int r = 0;
-
-  memset( &file, 0, sizeof( file ) );
 
   /* Selecting the machine resets the memory map, so the autoload decision
      below is deterministic */
   if( machine_select( LIBSPECTRUM_MACHINE_48 ) ) return 1;
 
-  /* A tape without blocks cannot be navigated */
-  test_tape = libspectrum_tape_alloc();
-  if( !test_tape ) return 1;
-  tape = test_tape;
-  r |= tape_get_current_block() != -1;
-  r |= tape_rewind() != 0;
-  r |= tape_get_current_block() != -1;
-  r |= tape_select_block( 0 ) == 0;
-  libspectrum_tape_free( test_tape );
-  test_tape = NULL;
-  tape = saved_tape;
+  /* User-facing navigation and file roundtrips live in the READY-state
+     host runner's tape-navigation scenario. Keep implementation flags here. */
 
   /* Build a two-block tape */
   test_tape = libspectrum_tape_alloc();
@@ -1072,13 +952,6 @@ tape_select_rewind_write_unittest( void )
   }
   tape = test_tape;
 
-  /* The first block is selected as soon as the tape has one */
-  r |= tape_get_current_block() != 0;
-
-  /* Rewinding reselects the first block */
-  r |= tape_rewind() != 0;
-  r |= tape_get_current_block() != 0;
-
   /* Selecting a block clears the autoplay block and any pending trap
      resume; selecting without the browser update keeps the autoplay
      block */
@@ -1093,10 +966,6 @@ tape_select_rewind_write_unittest( void )
   r |= tape_get_current_block() != 0 || !tape_autoplay_blocked ||
        trap_resume_pending;
 
-  /* Selecting past the end of the tape fails and leaves the position */
-  r |= tape_select_block( 5 ) == 0;
-  r |= tape_get_current_block() != 0;
-
   /* Autoload follows the phantom typist setting */
   settings_current.phantom_typist_mode = "Auto";
   r |= tape_can_autoload() == 0;
@@ -1104,55 +973,6 @@ tape_select_rewind_write_unittest( void )
   r |= tape_can_autoload() != 0;
   settings_current.phantom_typist_mode = saved_autoload;
 
-  /* Write the tape out to a tape file (the filename has no tape extension,
-     so tape_write defaults to TZX) and read it back */
-  length = snprintf( filename, sizeof( filename ),
-                     "%s%sfuse-tape-write-test-XXXXXX",
-                     compat_get_temp_path(), FUSE_DIR_SEP_STR );
-  if( length < 0 || (size_t)length >= sizeof( filename ) ) {
-    r = 1;
-    goto done;
-  }
-  fd = mkstemp( filename );
-  if( fd < 0 ) {
-    r = 1;
-    goto done;
-  }
-  file_created = 1;
-  if( close( fd ) || tape_write( filename ) ) {
-    r = 1;
-    goto done;
-  }
-  r |= tape_modified != 0;
-  if( utils_read_file( filename, &file ) ) {
-    r = 1;
-    goto done;
-  }
-  read_back = libspectrum_tape_alloc();
-  if( !read_back ||
-      libspectrum_tape_read( read_back, file.buffer, file.length,
-                             LIBSPECTRUM_ID_UNKNOWN, NULL ) ) {
-    r = 1;
-    goto done;
-  }
-
-  r |= libspectrum_tape_count( read_back ) != 2;
-
-  block = libspectrum_tape_iterator_init( &iterator, read_back );
-  r |= !block ||
-       libspectrum_tape_block_type( block ) != LIBSPECTRUM_TAPE_BLOCK_ROM ||
-       libspectrum_tape_block_data_length( block ) != 2 ||
-       libspectrum_tape_block_data( block )[0] != 0x80 ||
-       libspectrum_tape_block_data( block )[1] != 0x80;
-
-  block = libspectrum_tape_iterator_next( &iterator );
-  r |= !block ||
-       libspectrum_tape_block_type( block ) != LIBSPECTRUM_TAPE_BLOCK_PAUSE;
-
-done:
-  if( file_created && unlink( filename ) ) r = 1;
-  if( read_back ) libspectrum_tape_free( read_back );
-  utils_file_free( &file );
   if( test_tape ) libspectrum_tape_free( test_tape );
   tape = saved_tape;
   tape_modified = saved_modified;
@@ -1184,9 +1004,8 @@ tape_unittest( void )
   if( !error ) error = tape_record_unittest();
   if( !error ) error = tape_record_lifecycle_unittest();
   if( !error ) error = tape_record_rzx_exclusion_unittest();
-  if( !error ) error = tape_record_rom_roundtrip_unittest();
   if( !error ) error = tape_edge_unittest();
-  if( !error ) error = tape_select_rewind_write_unittest();
+  if( !error ) error = tape_select_internal_unittest();
 
   tape_test_cleanup( &fixture );
   if( error ) printf( "tape_unittest failed\n" );

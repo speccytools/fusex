@@ -35,15 +35,17 @@
 #include "automation/automation.h"
 #endif
 #include "fuse.h"
+#include "fuse-engine.h"
+#include "input.h"
 #include "peripherals/if1.h"
 #include "peripherals/kempmouse.h"
 #include "settings.h"
 #include "tape.h"
+#include "tape_internals.h"
 #include "ui/ui.h"
 #include "ui/ui_internals.h"
 #include "ui/uidisplay.h"
 #include "ui/uimedia.h"
-#include "ui/widget/widget.h"
 
 #define MESSAGE_MAX_LENGTH 256
 
@@ -141,10 +143,16 @@ ui_verror_internal( ui_error_level severity, const char *format, va_list ap,
 
   print_error_to_stderr( severity, message );
 
-  if( console_only ) {
+  if( fuse_host_resources_active() || console_only ) {
 #ifdef ENABLE_AUTOMATION
     automation_diagnostic( severity, message );
 #endif
+    if( fuse_host_resources_active() ) {
+      fuse_diagnostic_level level = FUSE_DIAGNOSTIC_ERROR;
+      if( severity == UI_ERROR_INFO ) level = FUSE_DIAGNOSTIC_INFO;
+      if( severity == UI_ERROR_WARNING ) level = FUSE_DIAGNOSTIC_WARNING;
+      fuse_engine_notify_diagnostic( level, message );
+    }
   } else {
     /* Do any UI-specific bits as well */
     ui_error_specific( severity, message );
@@ -263,17 +271,15 @@ static int mouse_grab_suspended = 0;
 void
 ui_mouse_button( int button, int down )
 {
-  int kempston_button = !settings_current.mouse_swap_buttons;
-
   if( !ui_mouse_grabbed && !mouse_grab_suspended ) button = 2;
 
   /* Possibly we'll end up handling _more_ than one mouse interface... */
   switch( button ) {
   case 1:
-    if( ui_mouse_grabbed ) kempmouse_update( 0, 0, kempston_button, down );
+    if( ui_mouse_grabbed ) input_mouse_button_event( INPUT_MOUSE_LEFT, down );
     break;
   case 3:
-    if( ui_mouse_grabbed ) kempmouse_update( 0, 0, !kempston_button, down );
+    if( ui_mouse_grabbed ) input_mouse_button_event( INPUT_MOUSE_RIGHT, down );
     break;
   case 2:
     if( ui_mouse_present && settings_current.kempston_mouse
@@ -785,7 +791,7 @@ static const struct menu_item_entries menu_item_lookup[] = {
 
 };
 
-#if !defined __APPLE__ && !defined UI_NULL
+#ifndef UI_COCOA
 int
 ui_menu_activate( ui_menu_item item, int active )
 {
@@ -821,14 +827,14 @@ ui_menu_activate( ui_menu_item item, int active )
   ui_error( UI_ERROR_ERROR, "ui_menu_activate: unknown item %d", item );
   return 1;
 }
-#endif			/* !__APPLE__ && !UI_NULL */
+#endif			/* #ifndef UI_COCOA */
 
 void
 ui_menu_disk_update( void )
 {
   int drives_avail;
 
-  drives_avail = ui_media_drive_any_available();
+  drives_avail = disk_drive_any_available();
 
   /* Set the disk menu items and statusbar appropriately */
 
@@ -844,24 +850,60 @@ ui_menu_disk_update( void )
   ui_media_drive_update_parent_menus();
 }
 
-#if !defined __APPLE__ && !defined UI_NULL
+/* Synchronous legacy adapter. It also runs inside tape replacement, where
+   the guarded host entry points cannot be called again. */
+int
+ui_tape_close( void )
+{
+  fuse_media_decision_id request;
+  fuse_host_operation_result result;
+  int error;
+  char *filename;
+
+  error = tape_prepare_eject( &request );
+  if( error ) return error;
+  if( !request ) return tape_finish_eject();
+
+  switch( ui_confirm_save( "Tape has been modified.\nDo you want to save it?" ) ) {
+  case UI_CONFIRM_SAVE_SAVE:
+    fuse_emulation_pause();
+    filename = ui_get_save_filename( "FuseX - Write Tape" );
+    result = tape_resolve_eject( request, filename ? FUSE_MEDIA_DECISION_SAVE :
+                                FUSE_MEDIA_DECISION_CANCEL, filename, &error );
+    libspectrum_free( filename );
+    fuse_emulation_unpause();
+    break;
+  case UI_CONFIRM_SAVE_DONTSAVE:
+    result = tape_resolve_eject( request, FUSE_MEDIA_DECISION_DISCARD, NULL, &error );
+    break;
+  case UI_CONFIRM_SAVE_CANCEL:
+  default:
+    result = tape_resolve_eject( request, FUSE_MEDIA_DECISION_CANCEL, NULL, &error );
+    break;
+  }
+  if( result != FUSE_HOST_OPERATION_OK ) return error ? error : 1;
+  return tape_finish_eject();
+}
+
+#ifndef UI_COCOA
 int
 ui_tape_write( void )
 {
   char *filename;
+  int error;
 
   fuse_emulation_pause();
 
   filename = ui_get_save_filename( "FuseX - Write Tape" );
   if( !filename ) { fuse_emulation_unpause(); return 1; }
 
-  tape_write( filename );
+  error = tape_write( filename );
 
   libspectrum_free( filename );
 
   fuse_emulation_unpause();
 
-  return 0;
+  return error;
 }
 
 int
@@ -887,43 +929,7 @@ ui_mdr_write( int which, int saveas )
 
   return err;
 }
-#endif			/* !__APPLE__ && !UI_NULL */
-
-#ifdef USE_WIDGET
-int
-ui_widget_init( void )
-{
-  return widget_init();
-}
-
-int
-ui_widget_end( void )
-{
-  return widget_end();
-}
-#else
-int
-ui_widget_init( void )
-{
-  return 0;
-}
-
-int
-ui_widget_end( void )
-{
-  return 0;
-}
-
-void
-ui_popup_menu( int native_key )
-{
-}
-
-void
-ui_widget_keyhandler( int native_key )
-{
-}
-#endif				/* #ifndef USE_WIDGET */
+#endif			/* #ifndef UI_COCOA */
 
 #ifdef UI_WIN32
 #include "ui/win32/debuglog.h"

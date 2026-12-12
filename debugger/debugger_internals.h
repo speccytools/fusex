@@ -39,6 +39,7 @@ extern int debugger_breakpoint_event;
 extern volatile int debugger_breakpoints_remove_pending;
 
 void debugger_breakpoint_time_fn( libspectrum_dword tstates, int type, void *user_data );
+void debugger_note_watchpoint( debugger_breakpoint_type type, libspectrum_dword address );
 
 int debugger_breakpoint_remove( size_t id );
 int debugger_breakpoint_remove_all( void );
@@ -49,6 +50,9 @@ int debugger_breakpoint_set_condition( size_t id,
 				       debugger_expression *condition );
 int debugger_breakpoint_set_commands( size_t id, const char *commands );
 int debugger_breakpoint_trigger( debugger_breakpoint *bp );
+void debugger_dispatch_breakpoints( int ( *matches )( debugger_breakpoint *,
+                                                      void * ),
+                                    void *context );
 
 int debugger_poke( libspectrum_word address, libspectrum_byte value );
 int debugger_port_write( libspectrum_word address, libspectrum_byte value );

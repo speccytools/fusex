@@ -121,6 +121,8 @@ joy_keyboard, boolean, 0,,, keyboard
 joystick_1_output, numeric, 0
 joystick_2_output, numeric, 0
 joystick_keyboard_output, numeric, 0
+joystick_1_invert_y, boolean, 0
+joystick_2_invert_y, boolean, 0
 joystick_1_fire_1, numeric, 4096
 joystick_1_fire_2, numeric, 4097
 joystick_1_fire_3, numeric, 4096

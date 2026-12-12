@@ -165,7 +165,7 @@ MENU_CALLBACK( menu_file_loadbinarydata )
    * If the filename is blank it's not been selected previously.
    * Pop up the file selector.
    */
-  if( !load_info.filename || !compat_file_exists( load_info.filename ) )
+  if( !load_info.filename || !utils_file_is_readable( load_info.filename ) )
   {
     load_info.filename = ui_get_open_filename( "FuseX - Load Binary Data" );
     if( !load_info.filename )
@@ -253,7 +253,7 @@ load_data( GtkEntry *entry GCC_UNUSED, gpointer user_data )
 {
   struct binary_info *info = user_data;
 
-  long start, length; size_t i;
+  long start, length;
   const gchar *nptr;
   char *endptr;
   int base;
@@ -290,8 +290,7 @@ load_data( GtkEntry *entry GCC_UNUSED, gpointer user_data )
     return;
   }
 
-  for( i = 0; i < length; i++ )
-    writebyte_internal( start + i, info->file.buffer[ i ] );
+  utils_load_binary( start, length, info->file.buffer );
 
   gtkui_destroy_widget_and_quit( info->dialog, NULL );
 }

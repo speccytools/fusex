@@ -64,6 +64,7 @@ void rzx_register_startup( void );
 
 int rzx_start_recording( const char *filename, int embed_snapshot );
 int rzx_stop_recording( void );
+int rzx_insert_snapshot( void );
 int rzx_continue_recording( const char *filename );
 int rzx_finalise_recording( const char *filename );
 
@@ -93,6 +94,6 @@ int rzx_start_after_rollback( libspectrum_snap *snap );
 
 GSList* rzx_get_rollback_list( libspectrum_rzx *rzx );
 
-libspectrum_snap* rzx_get_initial_snapshot( void );
+libspectrum_snap* rzx_get_current_initial_snapshot( void );
 
 #endif			/* #ifndef FUSE_RZX_H */

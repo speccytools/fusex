@@ -72,12 +72,13 @@ int disciple_active = 0;
 
 static wd_fdc *disciple_fdc;
 static fdd_t disciple_drives[ DISCIPLE_NUM_DRIVES ];
-static ui_media_drive_info_t disciple_ui_drives[ DISCIPLE_NUM_DRIVES ];
+static disk_drive_info_t disciple_ui_drives[ DISCIPLE_NUM_DRIVES ];
 
 static libspectrum_byte *disciple_ram;
 static int memory_allocated = 0;
 
 static void disciple_reset( int hard_reset );
+static void disciple_motoron( fdd_t *d, int on );
 static void disciple_memory_map( void );
 static void disciple_activate( void );
 static void disciple_enabled_snapshot( libspectrum_snap *snap );
@@ -193,9 +194,8 @@ disciple_snapshot_nmi( void )
 static void
 disciple_snapshot_menu_activate( int active GCC_UNUSED )
 {
-#ifdef USE_WIDGET
-  ui_menu_activate( UI_MENU_ITEM_MACHINE_DISCIPLE_MAGIC_BUTTON, active );
-#endif
+  if( ui_has_widget_menu )
+    ui_menu_activate( UI_MENU_ITEM_MACHINE_DISCIPLE_MAGIC_BUTTON, active );
 }
 
 static void
@@ -289,6 +289,7 @@ disciple_init( void *context )
   disciple_fdc->reset_intrq = NULL;
   disciple_fdc->set_datarq = NULL;
   disciple_fdc->reset_datarq = NULL;
+  disciple_fdc->fdd_motoron = &disciple_motoron;
 
   module_register( &disciple_module_info );
 
@@ -311,7 +312,7 @@ disciple_init( void *context )
 
   for( i = 0; i < DISCIPLE_NUM_DRIVES; i++ ) {
     disciple_ui_drives[ i ].fdd = &disciple_drives[ i ];
-    ui_media_drive_register( &disciple_ui_drives[ i ] );
+    disk_drive_register( &disciple_ui_drives[ i ] );
   }
 
   periph_register_paging_events( event_type_string, &page_event,
@@ -417,6 +418,16 @@ disciple_reset_guard_event( libspectrum_dword event_tstates GCC_UNUSED,
   disciple_reset_guard = 0;
 }
 
+static void
+disciple_motoron( fdd_t *d GCC_UNUSED, int on )
+{
+  int i;
+
+  for( i = 0; i < DISCIPLE_NUM_DRIVES; i++ ) {
+    fdd_motoron( &disciple_drives[ i ], on );
+  }
+}
+
 void
 disciple_inhibit_update( void )
 {
@@ -488,13 +499,22 @@ disciple_joy_read( libspectrum_word port GCC_UNUSED, libspectrum_byte *attached 
   return 0xff;   /* never busy */
 }
 
+/*
+  Control register write
+  D0 (0x01) -> DS2 / notDS1
+  D1 (0x02) -> /SS
+  D2 (0x04) -> /DDEN
+  D3 (0x08) -> ROM A13
+  D4 (0x10) -> inhibit switch
+  D5 (0x20) -> EXT_A30
+  D6 (0x40) -> Printer /STROBE (port pin 1)
+  D7 (0x80) -> T1 related to NET
+*/
 static void
 disciple_cn_write( libspectrum_word port GCC_UNUSED, libspectrum_byte b )
 {
   int drive, side;
   int i;
-
-  disciple_control_register = b;
 
   drive = ( b & 0x01 ) ? 0 : 1;
   side = ( b & 0x02 ) ? 1 : 0;
@@ -504,16 +524,12 @@ disciple_cn_write( libspectrum_word port GCC_UNUSED, libspectrum_byte b )
     fdd_select( &disciple_drives[ i ], drive == i );
   }
 
-  if( disciple_fdc->current_drive != &disciple_drives[ drive ] ) {
-    if( disciple_fdc->current_drive->motoron ) {
-      for (i = 0; i < DISCIPLE_NUM_DRIVES; i++ ) {
-        fdd_motoron( &disciple_drives[ i ], drive == i );
-      }
-    }
-    disciple_fdc->current_drive = &disciple_drives[ drive ];
-  }
+  disciple_fdc->dden = b & 0x04 ? 0 : 1;
+  disciple_fdc->current_drive = &disciple_drives[ drive ];
 
   printer_parallel_strobe_write( b & 0x40 );
+
+  disciple_control_register = b;
 
   /* We only support the use of an 8 KiB ROM. */
   /* disciple_rombank = ( b & 0x08 ) ? 1 : 0; */
@@ -575,7 +591,7 @@ disciple_disk_insert( disciple_drive_number which, const char *filename,
     fuse_abort();
   }
 
-  return ui_media_drive_insert( &disciple_ui_drives[ which ], filename, autoload );
+  return disk_drive_insert( &disciple_ui_drives[ which ], filename, autoload );
 }
 
 fdd_t *
@@ -838,10 +854,10 @@ ui_drive_get_params_2( void )
   return &fdd_params[ option_enumerate_diskoptions_drive_disciple2_type() ];
 }
 
-static ui_media_drive_info_t disciple_ui_drives[ DISCIPLE_NUM_DRIVES ] = {
+static disk_drive_info_t disciple_ui_drives[ DISCIPLE_NUM_DRIVES ] = {
   {
     /* .name = */ "DISCiPLE Disk 1",
-    /* .controller_index = */ UI_MEDIA_CONTROLLER_DISCIPLE,
+    /* .controller_index = */ FUSE_DISK_CONTROLLER_DISCIPLE,
     /* .drive_index = */ DISCIPLE_DRIVE_1,
     /* .menu_item_parent = */ UI_MENU_ITEM_MEDIA_DISK_DISCIPLE,
     /* .menu_item_top = */ UI_MENU_ITEM_MEDIA_DISK_DISCIPLE_1,
@@ -853,7 +869,7 @@ static ui_media_drive_info_t disciple_ui_drives[ DISCIPLE_NUM_DRIVES ] = {
   },
   {
     /* .name = */ "DISCiPLE Disk 2",
-    /* .controller_index = */ UI_MEDIA_CONTROLLER_DISCIPLE,
+    /* .controller_index = */ FUSE_DISK_CONTROLLER_DISCIPLE,
     /* .drive_index = */ DISCIPLE_DRIVE_2,
     /* .menu_item_parent = */ UI_MENU_ITEM_MEDIA_DISK_DISCIPLE,
     /* .menu_item_top = */ UI_MENU_ITEM_MEDIA_DISK_DISCIPLE_2,
