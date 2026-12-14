@@ -1,6 +1,7 @@
 /* uimedia.c: Disk media UI routines
    Copyright (c) 2013 Alex Badea
    Copyright (c) 2015-2017 Gergely Szasz
+   Copyright (c) 2026 Fredrick Meunier
 
    This program is free software; you can redistribute it and/or modify
    it under the terms of the GNU General Public License as published by
@@ -26,21 +27,9 @@
 #include <stdio.h>
 #include <string.h>
 
-#ifdef HAVE_LIB_GLIB
-#include <glib.h>
-#endif
-
-#include "fuse.h"
-#include "options.h"
-#include "ui/ui.h"
+#include "compat.h"
+#include "peripherals/disk/fdd.h"
 #include "ui/uimedia.h"
-#include "utils.h"
-
-#define DISK_TRY_MERGE(heads) \
-  ( option_enumerate_diskoptions_disk_try_merge() == 2 || \
-    ( option_enumerate_diskoptions_disk_try_merge() == 1 && heads == 1 ) )
-
-static GSList *registered_drives = NULL;
 
 static inline int
 menu_item_valid( ui_menu_item item )
@@ -48,107 +37,9 @@ menu_item_valid( ui_menu_item item )
   return item != UI_MENU_ITEM_INVALID;
 }
 
-int
-ui_media_drive_register( ui_media_drive_info_t *drive )
-{
-  registered_drives = g_slist_append( registered_drives, drive );
-  return 0;
-}
-
-void
-ui_media_drive_end( void )
-{
-  g_slist_free( registered_drives );
-  registered_drives = NULL;
-}
-
-struct find_info {
-  int controller;
-  int drive;
-};
-
-static gint
-find_drive( gconstpointer data, gconstpointer user_data )
-{
-  const ui_media_drive_info_t *drive = data;
-  const struct find_info *info = user_data;
-
-  return !( drive->is_available && drive->is_available()
-            && drive->controller_index == info->controller
-            && drive->drive_index == info->drive );
-}
-
-static gint
-controller_drive_available( gconstpointer data, gconstpointer user_data )
-{
-  const ui_media_drive_info_t *drive = data;
-  int controller = GPOINTER_TO_INT( user_data );
-
-  return !( drive->is_available && drive->is_available()
-            && drive->controller_index == controller );
-}
-
-static int
-controller_available( int controller )
-{
-  return g_slist_find_custom( registered_drives, GINT_TO_POINTER( controller ),
-                              controller_drive_available ) != NULL;
-}
-
-int
-ui_media_active_disk_controller( void )
-{
-  static const ui_media_controller priority[] = {
-    UI_MEDIA_CONTROLLER_PLUS3,
-    UI_MEDIA_CONTROLLER_BETA,
-    UI_MEDIA_CONTROLLER_OPUS,
-    UI_MEDIA_CONTROLLER_DIDAKTIK,
-    UI_MEDIA_CONTROLLER_DISCIPLE,
-  };
-  size_t i;
-
-  for( i = 0; i < sizeof( priority ) / sizeof( priority[0] ); i++ )
-    if( controller_available( priority[i] ) )
-      return priority[i];
-
-  return UI_MEDIA_CONTROLLER_PLUSD;
-}
-
-ui_media_drive_info_t *
-ui_media_drive_find( int controller, int drive )
-{
-  struct find_info info = {
-    /* .controller = */ controller,
-    /* .drive = */ drive,
-  };
-  GSList *item;
-  item = g_slist_find_custom( registered_drives, &info, find_drive );
-  return item ? item->data : NULL;
-}
-
-
-static gint
-any_available( gconstpointer data, gconstpointer user_data )
-{
-  const ui_media_drive_info_t *drive = data;
-
-  return !( drive->is_available && drive->is_available() );
-}
-
-int
-ui_media_drive_any_available( void )
-{
-  GSList *item;
-  item = g_slist_find_custom( registered_drives, NULL, any_available );
-  return item ? 1 : 0;
-}
-
-
 static void
-update_parent_menus( gpointer data, gpointer user_data )
+update_parent_menus( const disk_drive_info_t *drive )
 {
-  const ui_media_drive_info_t *drive = data;
-
   if( drive->is_available && menu_item_valid( drive->menu_item_parent ) )
     ui_menu_activate( drive->menu_item_parent, drive->is_available() );
 }
@@ -156,7 +47,7 @@ update_parent_menus( gpointer data, gpointer user_data )
 void
 ui_media_drive_update_parent_menus( void )
 {
-  g_slist_foreach( registered_drives, update_parent_menus, NULL );
+  disk_drive_foreach( update_parent_menus );
 }
 
 static int
@@ -168,7 +59,7 @@ maybe_menu_activate( int id, int activate )
 }
 
 void
-ui_media_drive_update_menus( const ui_media_drive_info_t *drive,
+ui_media_drive_update_menus( const disk_drive_info_t *drive,
                              unsigned flags )
 {
   if( !drive->fdd )
@@ -185,277 +76,42 @@ ui_media_drive_update_menus( const ui_media_drive_info_t *drive,
     maybe_menu_activate( drive->menu_item_wp, !drive->fdd->wrprot );
 }
 
-int
-ui_media_drive_flip( int controller, int which, int flip )
+
+char *
+ui_media_choose_save_path( const char *name )
 {
-  ui_media_drive_info_t *drive;
-
-  drive = ui_media_drive_find( controller, which );
-  if( !drive )
-    return -1;
-  if( !drive->fdd->loaded )
-    return 1;
-
-  fdd_flip( drive->fdd, flip );
-  ui_media_drive_update_menus( drive, UI_MEDIA_DRIVE_UPDATE_FLIP );
-  return 0;
+  char title[80];
+  snprintf( title, sizeof( title ), "FuseX - Write %s", name );
+  return ui_get_save_filename( title );
 }
 
 int
-ui_media_drive_writeprotect( int controller, int which, int wrprot )
+ui_media_confirm_overwrite( const char *filename )
 {
-  ui_media_drive_info_t *drive;
+  const char *filename1 = strrchr( filename, FUSE_DIR_SEP_CHR );
+  filename1 = filename1 ? filename1 + 1 : filename;
 
-  drive = ui_media_drive_find( controller, which );
-  if( !drive )
-    return -1;
-  if( !drive->fdd->loaded )
-    return 1;
+  ui_confirm_save_t confirm = ui_confirm_save(
+    "%s already exists.\n"
+    "Do you want to overwrite it?",
+    filename1
+  );
 
-  fdd_wrprot( drive->fdd, wrprot );
-  ui_media_drive_update_menus( drive, UI_MEDIA_DRIVE_UPDATE_WP );
-  return 0;
-}
+  switch( confirm ) {
 
+  case UI_CONFIRM_SAVE_SAVE:
+    break;
 
-static int
-drive_disk_write( const ui_media_drive_info_t *drive, const char *filename )
-{
-  int error;
+  case UI_CONFIRM_SAVE_DONTSAVE: return 2;
+  case UI_CONFIRM_SAVE_CANCEL: return -1;
 
-  drive->fdd->disk.type = DISK_TYPE_NONE;
-  if( filename == NULL )
-    filename = drive->fdd->disk.filename; /* write over original file */
-  else if( compat_file_exists( filename ) ) {
-    const char *filename1 = strrchr( filename, FUSE_DIR_SEP_CHR );
-    filename1 = filename1 ? filename1 + 1 : filename;
-
-    ui_confirm_save_t confirm = ui_confirm_save(
-      "%s already exists.\n"
-      "Do you want to overwrite it?",
-      filename1
-    );
-
-    switch( confirm ) {
-
-    case UI_CONFIRM_SAVE_SAVE:
-      break;
-
-    case UI_CONFIRM_SAVE_DONTSAVE: return 2;
-    case UI_CONFIRM_SAVE_CANCEL: return -1;
-
-    }
-  }
-
-  error = disk_write( &drive->fdd->disk, filename );
-
-  if( error != DISK_OK ) {
-    ui_error( UI_ERROR_ERROR, "couldn't write '%s' file: %s", filename,
-              disk_strerror( error ) );
-    return 1;
-  }
-
-  if( !drive->fdd->disk.filename ||
-      strcmp( filename, drive->fdd->disk.filename ) ) {
-    libspectrum_free( drive->fdd->disk.filename );
-    drive->fdd->disk.filename = utils_safe_strdup( filename );
   }
   return 0;
 }
 
-
-int
-ui_media_drive_save_with_filename( const ui_media_drive_info_t *drive,
-                                   const char *filename )
+ui_confirm_save_t
+ui_media_confirm_dirty( const char *name )
 {
-  int err;
-  fuse_emulation_pause();
-
-  err = drive_disk_write( drive, filename );
-
-  fuse_emulation_unpause();
-  if( err )
-    return 1;
-
-  drive->fdd->disk.dirty = 0;
-  return 0;
-}
-
-int
-ui_media_drive_save( int controller, int which, int saveas )
-{
-  ui_media_drive_info_t *drive;
-  char *filename = NULL;
-  char title[128];
-  int err;
-
-  drive = ui_media_drive_find( controller, which );
-  if( !drive )
-    return -1;
-
-#ifdef __APPLE__
-  /* Native save panel and file-type filtering (cocoaui -> FuseController). */
-  return ui_disk_write( which, saveas );
-#else
-  if( !drive->fdd->loaded )
-    return 1;
-
-  if( !drive->fdd->disk.filename )
-    saveas = 1;
-
-  fuse_emulation_pause();
-
-  if( saveas ) {
-    snprintf( title, sizeof(title), "FuseX - Write %s As", drive->name );
-    filename = ui_get_save_filename( title );
-    if( !filename ) {
-      fuse_emulation_unpause();
-      return 1;
-    }
-  }
-
-  err = drive_disk_write( drive, filename );
-  if( filename )
-    libspectrum_free( filename );
-
-  fuse_emulation_unpause();
-
-  if( err == -1 || err == 1 || err == 2 )
-    return 1;
-
-  drive->fdd->disk.dirty = 0;
-  return 0;
-#endif
-}
-
-static int
-drive_eject( const ui_media_drive_info_t *drive )
-{
-  if( !drive->fdd->loaded )
-    return 0;
-
-  if( drive->fdd->disk.dirty ) {
-
-    ui_confirm_save_t confirm = ui_confirm_save(
-      "%s has been modified.\n"
-      "Do you want to save it?",
-      drive->name
-    );
-
-    switch( confirm ) {
-
-    case UI_CONFIRM_SAVE_SAVE: {
-      int werr = drive_disk_write( drive, NULL );
-      if( werr == -1 )
-        return 1;
-      if( werr == 1 )
-        return 1;
-      break;
-    }
-
-    case UI_CONFIRM_SAVE_DONTSAVE: break;
-    case UI_CONFIRM_SAVE_CANCEL: return 1;
-
-    }
-  }
-
-  fdd_unload( drive->fdd );
-  disk_close( &drive->fdd->disk );
-  ui_media_drive_update_menus( drive, UI_MEDIA_DRIVE_UPDATE_EJECT );
-  return 0;
-}
-
-int
-ui_media_drive_eject( int controller, int which )
-{
-  ui_media_drive_info_t *drive;
-
-  drive = ui_media_drive_find( controller, which );
-  if( !drive )
-    return -1;
-  return drive_eject( drive );
-}
-
-static gint
-eject_all( gconstpointer data, gconstpointer user_data )
-{
-  const ui_media_drive_info_t *drive = data;
-
-  return !drive_eject( drive );
-}
-
-int
-ui_media_drive_eject_all( void )
-{
-  GSList *item;
-  item = g_slist_find_custom( registered_drives, NULL, eject_all );
-  return item ? 1 : 0;
-}
-
-
-int
-ui_media_drive_insert( const ui_media_drive_info_t *drive,
-                       const char *filename, int autoload )
-{
-  utils_file file;
-  int error;
-
-  if( !filename ) return ui_media_drive_insert_file( drive, NULL, autoload );
-
-  utils_file_init( &file, filename );
-  if( utils_file_read( &file ) ) return 1;
-  error = ui_media_drive_insert_file( drive, &file, autoload );
-  utils_file_free( &file );
-  return error;
-}
-
-int
-ui_media_drive_insert_file( const ui_media_drive_info_t *drive,
-                            const utils_file *file, int autoload )
-{
-  int error;
-  const fdd_params_t *dt;
-  const char *filename = file ? file->filename : NULL;
-
-  /* Eject any disk already in the drive */
-  if( drive->fdd->loaded ) {
-    /* Abort the insert if we want to keep the current disk */
-    if( drive_eject( drive ) )
-      return 0;
-  }
-
-  if( filename ) {
-    error = disk_open_loaded( &drive->fdd->disk, file, 0,
-                              DISK_TRY_MERGE( drive->fdd->fdd_heads ) );
-    if( error != DISK_OK ) {
-      ui_error( UI_ERROR_ERROR, "Failed to open disk image: %s",
-                disk_strerror( error ) );
-      return 1;
-    }
-  } else {
-    dt = drive->get_params();
-    error = disk_new( &drive->fdd->disk, dt->heads, dt->cylinders, DISK_DENS_AUTO,
-                      DISK_UDI );
-    if( error != DISK_OK ) {
-      ui_error( UI_ERROR_ERROR, "Failed to create disk image: %s",
-                disk_strerror( error ) );
-      return 1;
-    }
-  }
-  if( drive->insert_hook ) {
-    error = drive->insert_hook( drive, !filename );
-    if( error )
-      return 1;
-  }
-
-  fdd_load( drive->fdd, 0 );
-
-  /* Set the 'eject' item active */
-  ui_media_drive_update_menus( drive, UI_MEDIA_DRIVE_UPDATE_ALL );
-
-  if( filename && autoload && drive->autoload_hook ) {
-    return drive->autoload_hook();
-  }
-
-  return 0;
+  return ui_confirm_save( "%s has been modified.\nDo you want to save it?",
+                          name );
 }

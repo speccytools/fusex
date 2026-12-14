@@ -28,9 +28,12 @@
 
 #include "event.h"
 #include "fuse.h"
+#include "fuse-engine.h"
+#include "fuse-internal.h"
 #include "infrastructure/startup_manager.h"
 #include "machine.h"
 #include "peripherals/sound/general_sound.h"
+#include "infrastructure/startup_test.h"
 #include "machines/machines.h"
 #include "machines/scorpion.h"
 #include "machines/spec128.h"
@@ -42,6 +45,7 @@
 #include "movie.h"
 #include "peripherals/ula.h"
 #include "peripherals/dck.h"
+#include "pokefinder/pokefinder.h"
 #include "pokefinder/pokemem.h"
 #include "rzx.h"
 #include "debugger/gdbserver.h"
@@ -70,6 +74,7 @@ typedef struct snapshot_rom_bank {
 static GSList *snapshot_rom_banks;
 
 static int machine_add_machine( int (*init_function)(fuse_machine_info *machine) );
+static void machine_end( void );
 void machine_clear_snapshot_rom_banks( void );
 static int machine_select_machine( fuse_machine_info *machine, libspectrum_snap *snap );
 static void machine_set_const_timings( fuse_machine_info *machine );
@@ -80,44 +85,21 @@ void SetEmulationHz( float hz );
 static int
 machine_init_machines( void *context )
 {
-  int error;
+  static int (*const initializers[])( fuse_machine_info * ) = {
+    spec16_init, spec48_init, spec48_ntsc_init, spec128_init, specplus2_init,
+    specplus2a_init, specplus3_init, specplus3e_init, tc2048_init, tc2068_init,
+    ts2068_init, pentagon_init, pentagon512_init, pentagon1024_init,
+    scorpion_init, spec_se_init
+  };
+  size_t i;
 
-  error = machine_add_machine( spec16_init    );
-  if (error ) return error;
-  error = machine_add_machine( spec48_init    );
-  if (error ) return error;
-  error = machine_add_machine( spec48_ntsc_init );
-  if (error ) return error;
-  error = machine_add_machine( spec128_init   );
-  if (error ) return error;
-  error = machine_add_machine( specplus2_init );
-  if (error ) return error;
-  error = machine_add_machine( specplus2a_init );
-  if( error ) return error;
-
-  error = machine_add_machine( specplus3_init );
-  if (error ) return error;
-
-  error = machine_add_machine( specplus3e_init );
-  if( error ) return error;
-
-  error = machine_add_machine( tc2048_init );
-  if (error ) return error;
-  error = machine_add_machine( tc2068_init );
-  if( error ) return error;
-  error = machine_add_machine( ts2068_init );
-  if( error ) return error;
-  error = machine_add_machine( pentagon_init );
-  if (error ) return error;
-  error = machine_add_machine( pentagon512_init );
-  if (error ) return error;
-  error = machine_add_machine( pentagon1024_init );
-  if (error ) return error;
-  error = machine_add_machine( scorpion_init );
-  if ( error ) return error;
-  error = machine_add_machine( spec_se_init );
-  if ( error ) return error;
-
+  for( i = 0; i < ARRAY_SIZE( initializers ); i++ ) {
+    int error = machine_add_machine( initializers[i] );
+    if( error ) {
+      machine_end();
+      return error;
+    }
+  }
   return 0;
 }
 
@@ -127,16 +109,22 @@ machine_add_machine( int (*init_function)( fuse_machine_info *machine ) )
   fuse_machine_info *machine;
   int error;
 
-  machine_count++;
+  machine = libspectrum_new0( fuse_machine_info, 1 );
+  error = init_function( machine );
+  if( error ) {
+    /* A failing machine initializer owns any partial internal allocations. */
+    libspectrum_free( machine );
+    return error;
+  }
+  if( FUSE_STARTUP_FAIL( "machine.model" ) ) {
+    if( machine->shutdown ) machine->shutdown();
+    libspectrum_free( machine );
+    return 1;
+  }
 
-  machine_types =
-    libspectrum_renew( fuse_machine_info *, machine_types, machine_count );
-
-  machine_types[ machine_count - 1 ] = libspectrum_new( fuse_machine_info, 1 );
-  machine = machine_types[ machine_count - 1 ];
-
-  error = init_function( machine ); if( error ) return error;
-
+  machine_types = libspectrum_renew( fuse_machine_info *, machine_types,
+                                    machine_count + 1 );
+  machine_types[ machine_count++ ] = machine;
   machine_set_const_timings( machine );
 
   machine->capabilities = libspectrum_machine_capabilities( machine->machine );
@@ -266,12 +254,14 @@ machine_select_machine( fuse_machine_info *machine, libspectrum_snap *snap )
      events and replacing the machine. tape_play() rescales it on resume. */
   if( tape_recording && tape_record_stop() ) return 1;
   if( machine_current ) tape_stop();
+  specplus3_bus_invalidate();
   machine_current = machine;
 
   settings_set_string( &settings_current.start_machine, machine->id );
   
   /* Replacing the frame clock/event queue invalidates pending audio cuts. */
   sound_suspend_subframe();
+  fuse_budget_interrupt();
   tstates = 0;
   general_sound_reanchor();
 
@@ -315,7 +305,7 @@ machine_select_machine( fuse_machine_info *machine, libspectrum_snap *snap )
 
 int
 machine_load_rom_bank_from_buffer( memory_page* bank_map, int page_num,
-  unsigned char *buffer, size_t length, int custom )
+  const unsigned char *buffer, size_t length, int custom )
 {
   size_t offset;
   libspectrum_byte *data = memory_pool_allocate( length );
@@ -454,7 +444,10 @@ machine_load_rom_bank_internal( memory_page *bank_map, int page_num,
   int custom;
 
   if( loaded_length ) *loaded_length = 0;
-  if( !sizes->allowed_lengths || !sizes->allowed_length_count ) return 1;
+  if( !sizes->allowed_lengths || !sizes->allowed_length_count ) {
+    fuse_host_resource_error();
+    return 1;
+  }
 
   /* Machine ROMs are requested during the machine reset, before modules can
      restore their snapshot state. Resolve their snapshot banks on demand. */
@@ -466,8 +459,10 @@ machine_load_rom_bank_internal( memory_page *bank_map, int page_num,
       !snapshot_rom_bank_find( bank_map, page_num ) ) {
     if( machine_load_rom_bank_from_snapshot( bank_map, page_num,
           libspectrum_snap_roms( loading_snapshot, page_num ),
-          libspectrum_snap_rom_length( loading_snapshot, page_num ), 1 ) )
+          libspectrum_snap_rom_length( loading_snapshot, page_num ), 1 ) ) {
+      fuse_host_resource_error();
       return 1;
+    }
   }
 
   snapshot_bank = snapshot_rom_bank_find( bank_map, page_num );
@@ -476,12 +471,28 @@ machine_load_rom_bank_internal( memory_page *bank_map, int page_num,
       ui_error( UI_ERROR_ERROR,
                 "snapshot ROM is %ld bytes long; unsupported size",
                 (unsigned long)snapshot_bank->bank.length );
+      fuse_host_resource_error();
       return 1;
     }
 
     memory_rom_bank_map( &snapshot_bank->bank, bank_map, page_num );
     if( loaded_length ) *loaded_length = snapshot_bank->bank.length;
     return 0;
+  }
+
+  if( fuse_host_resources_active() ) {
+    fuse_host_rom rom;
+    int error = fuse_host_acquire_rom( filename, &rom );
+    if( !error && ( !rom.data || !rom_length_allowed( rom.length, sizes ) ||
+                   ( rom.custom != 0 && rom.custom != 1 ) ) ) error = 1;
+    if( !error ) {
+      error = machine_load_rom_bank_from_buffer( bank_map, page_num, rom.data,
+                                                 rom.length, rom.custom );
+      if( !error && loaded_length ) *loaded_length = rom.length;
+    }
+    if( rom.release ) rom.release( rom.context );
+    if( error ) fuse_host_resource_error();
+    return error;
   }
 
   custom = fallback && strcmp( filename, fallback );
@@ -513,6 +524,7 @@ machine_load_rom_bank_internal( memory_page *bank_map, int page_num,
                 (unsigned long)actual_length );
   }
 
+  fuse_host_resource_error();
   return 1;
 }
 
@@ -559,7 +571,10 @@ machine_reset_from_snapshot( int hard_reset, libspectrum_snap *snap )
   int error;
 
   if( tape_recording && tape_record_stop() ) return 1;
+  specplus3_bus_invalidate();
   if( hard_reset ) machine_clear_snapshot_rom_banks();
+
+  pokefinder_invalidate_host_search();
 
   /* Clear poke list (undoes effects of active pokes on Spectrum memory) */
   pokemem_clear();
@@ -604,6 +619,7 @@ machine_reset_from_snapshot( int hard_reset, libspectrum_snap *snap )
 
   gdbserver_on_machine_reset();
 
+  specplus3_bus_rebase();
   return 0;
 }
 
@@ -670,7 +686,11 @@ machine_end( void )
     libspectrum_free( machine_types[i] );
   }
 
+  machine_clear_snapshot_rom_banks();
   libspectrum_free( machine_types );
+  machine_types = NULL;
+  machine_count = 0;
+  machine_current = NULL;
 }
 
 void

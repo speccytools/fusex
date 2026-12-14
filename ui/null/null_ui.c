@@ -24,6 +24,7 @@
 #include "config.h"
 
 #ifdef ENABLE_AUTOMATION
+#include "automation/host-services.h"
 #include "automation/automation.h"
 #endif
 #include <stdint.h>
@@ -123,22 +124,31 @@ ui_breakpoints_updated( void )
   /* Do nothing */
 }
 
+/* Null-only test hook; normal null hosts discard as before. */
+ui_confirm_save_t (*ui_null_confirm_save_test_hook)( const char *message );
+
 ui_confirm_save_t
 ui_confirm_save_specific( const char *message )
 {
+  if( ui_null_confirm_save_test_hook ) return ui_null_confirm_save_test_hook( message );
   return UI_CONFIRM_SAVE_DONTSAVE;
 }
+
+int null_ui_confirm_joystick_calls;
 
 ui_confirm_joystick_t
 ui_confirm_joystick( libspectrum_joystick libspectrum_type, int inputs )
 {
+  null_ui_confirm_joystick_calls++;
   return UI_CONFIRM_JOYSTICK_NONE;
 }
+
+int null_ui_debugger_activate_calls;
 
 int
 ui_debugger_activate( void )
 {
-  /* No error */
+  null_ui_debugger_activate_calls++;
   return 0;
 }
 
@@ -163,16 +173,23 @@ ui_debugger_update( void )
   return 0;
 }
 
+/* Lifecycle counters for the null adapter's ownership tests. */
+int null_ui_init_calls, null_ui_end_calls, null_ui_event_calls;
+
 int
 ui_end( void )
 {
+  null_ui_end_calls++;
   /* No error */
   return 0;
 }
 
+int null_ui_error_specific_calls;
+
 int
 ui_error_specific( ui_error_level severity, const char *message )
 {
+  null_ui_error_specific_calls++;
 #ifdef ENABLE_AUTOMATION
   automation_diagnostic( severity, message );
 #endif
@@ -182,6 +199,7 @@ ui_error_specific( ui_error_level severity, const char *message )
 int
 ui_event( void )
 {
+  null_ui_event_calls++;
   /* No error */
   return 0;
 }
@@ -212,6 +230,7 @@ ui_init( int *argc, char ***argv )
 {
   timer_set_pacer( null_ui_schedule_timer );
 
+  null_ui_init_calls++;
   /* No error */
   return 0;
 }
@@ -237,15 +256,20 @@ ui_mouse_release( int suspend )
   return 0;
 }
 
+int null_ui_pokemem_selector_calls;
+
 void
 ui_pokemem_selector( const char *filename )
 {
-  /* Do nothing */
+  null_ui_pokemem_selector_calls++;
 }
+
+int null_ui_query_calls;
 
 int
 ui_query_message( const char *message )
 {
+  null_ui_query_calls++;
   /* Query confirmed */
   return 1;
 }
@@ -254,7 +278,7 @@ int
 ui_statusbar_update( ui_statusbar_item item, ui_statusbar_state state )
 {
 #ifdef ENABLE_AUTOMATION
-  if( automation_active() && item == UI_STATUSBAR_ITEM_DISK &&
+  if( item == UI_STATUSBAR_ITEM_DISK &&
       ( state == UI_STATUSBAR_STATE_ACTIVE ||
         state == UI_STATUSBAR_STATE_INACTIVE ) )
     automation_disk_motor_changed( state == UI_STATUSBAR_STATE_ACTIVE,
@@ -307,10 +331,8 @@ void
 uidisplay_frame_end( void )
 {
 #ifdef ENABLE_AUTOMATION
-  if( automation_capture_screen_enabled() )
-    automation_capture_screen( null_display_pixels,
-                               null_display_info.width,
-                               null_display_info.height );
+  host_services_screen( null_display_pixels, null_display_info.width,
+                        null_display_info.height );
 #endif
 }
 
@@ -325,7 +347,8 @@ int
 uidisplay_init( int width, int height )
 {
 #ifdef ENABLE_AUTOMATION
-  if( automation_capture_screen_enabled() ) {
+  host_services_screen_geometry();
+  if( host_services_screen_enabled() ) {
     for( scaler_type scaler = 0; scaler < SCALER_NUM; scaler++ )
       scaler_register( scaler );
   }
@@ -389,28 +412,4 @@ const fusex_display_frame_t *
 null_ui_display_frame( void )
 {
   return &null_display_frame;
-}
-
-int
-ui_menu_activate( ui_menu_item item, int active )
-{
-  return 0;
-}
-
-int
-ui_tape_write( void )
-{
-  return 0;
-}
-
-int
-ui_disk_write( int which, int saveas )
-{
-  return 0;
-}
-
-int
-ui_mdr_write( int which, int saveas )
-{
-  return 0;
 }

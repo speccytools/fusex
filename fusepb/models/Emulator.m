@@ -35,6 +35,8 @@
 #include "divmmc.h"
 #include "event.h"
 #include "fuse.h"
+#include "fuse-engine.h"
+#include "fuse-host.h"
 #include "fusepb/main.h"
 #include "if1.h"
 #include "if2.h"
@@ -59,6 +61,7 @@
 #include "phantom_typist.h"
 #include "ui/cocoa/cocoascreenshot.h"
 #include "ui/ui.h"
+#include "peripherals/disk/drive.h"
 #include "ui/uimedia.h"
 #include "utils.h"
 #include "z80/z80.h"
@@ -198,13 +201,19 @@ static Emulator *instance = nil;
   read_config_file( &settings_current );
 
   NSArray *romURLs = [Emulator beginROMScopedAccess];
-  if( fuse_init( ac, av ) ) {
-    fprintf( stderr, "%s: error initialising -- giving up!\n", fuse_progname );
-  }
+  fuse_init_result init_result =
+    fuse_engine_prepare_legacy( ac, av, settings_init,
+                                settings_write_config_on_exit, 1 );
   [Emulator endROMScopedAccess:romURLs];
 
-  if( settings_current.show_help || settings_current.show_version ) {
+  switch( init_result ) {
+  case FUSE_INIT_READY:
+    break;
+  case FUSE_INIT_HELP:
+  case FUSE_INIT_VERSION:
     exit( 0 );
+  default:
+    exit( 1 );
   }
 
   [proxy_view setServer:self];
@@ -216,7 +225,7 @@ static Emulator *instance = nil;
 
   [serverConnection invalidate];
 
-  fuse_end();
+  fuse_shutdown();
 
   [emulatorThread release];
   emulatorThread = nil;
@@ -376,12 +385,12 @@ static Emulator *instance = nil;
 
 -(void) tapeClear
 {
-  tape_close();
+  ui_tape_close();
 }
 
 -(int) tapeClose
 {
-  return tape_close();
+  return ui_tape_close();
 }
 
 -(void) tapeWindowInitialise
@@ -463,46 +472,46 @@ static Emulator *instance = nil;
 
 -(void) diskInsertNew:(int)which
 {
-  ui_media_drive_info_t *drive;
-  int ctrl;
+  disk_drive_info_t *drive;
+  fuse_disk_controller ctrl;
 
-  ctrl = ui_media_active_disk_controller();
-  drive = ui_media_drive_find( ctrl, which );
+  ctrl = disk_drive_active_controller();
+  drive = disk_drive_find( ctrl, which );
   if( !drive )
     return;
-  ui_media_drive_insert( drive, NULL, 0 );
+  disk_drive_insert( drive, NULL, 0 );
 }
 
 -(void) diskInsert:(const char *)filename inDrive:(int)which
 {
-  ui_media_drive_info_t *drive;
-  int ctrl;
+  disk_drive_info_t *drive;
+  fuse_disk_controller ctrl;
 
-  ctrl = ui_media_active_disk_controller();
-  drive = ui_media_drive_find( ctrl, which );
+  ctrl = disk_drive_active_controller();
+  drive = disk_drive_find( ctrl, which );
   if( !drive )
     return;
-  ui_media_drive_insert( drive, filename, 0 );
+  disk_drive_insert( drive, filename, 0 );
 }
 
 -(void) diskEject:(int)drive
 {
-  ui_media_drive_eject( ui_media_active_disk_controller(), drive );
+  disk_drive_eject( disk_drive_active_controller(), drive );
 }
 
 -(void) diskSave:(int)drive saveAs:(bool)saveas
 {
-  ui_media_drive_save( ui_media_active_disk_controller(), drive, saveas );
+  disk_drive_save( disk_drive_active_controller(), drive, saveas );
 }
 
 -(void) diskFlip:(int)which side:(int)flip
 {
-  ui_media_drive_flip( ui_media_active_disk_controller(), which, flip );
+  disk_drive_flip( disk_drive_active_controller(), which, flip );
 }
 
 -(void) diskWriteProtect:(int)which protect:(int)write
 {
-  ui_media_drive_writeprotect( ui_media_active_disk_controller(), which, write );
+  disk_drive_writeprotect( disk_drive_active_controller(), which, write );
 }
 
 -(void) snapshotWrite:(const char *)filename
@@ -1038,6 +1047,11 @@ static Emulator *instance = nil;
 -(int) tapeWrite
 {
   return [proxy_view tapeWrite];
+}
+
+-(NSString*) saveFilename:(NSString*)title
+{
+  return [proxy_view saveFilename:title];
 }
 
 -(int) diskWrite:(int)which saveAs:(bool)saveas

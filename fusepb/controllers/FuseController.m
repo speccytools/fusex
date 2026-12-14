@@ -59,6 +59,7 @@
 #include "tape.h"
 #include "timer.h"
 #include "ui.h"
+#include "peripherals/disk/drive.h"
 #include "uimedia.h"
 #include "uidisplay.h"
 #include "utils.h"
@@ -1427,12 +1428,12 @@ save_as_exit:
   bool newValue = NO;
 
   if( machine_current ) {
-    switch( ui_media_active_disk_controller() ) {
-    case UI_MEDIA_CONTROLLER_PLUS3:    newValue = diskPlus3FlipA; break;
-    case UI_MEDIA_CONTROLLER_BETA:     newValue = diskTrDosFlipA; break;
-    case UI_MEDIA_CONTROLLER_OPUS:     newValue = diskOpusFlipA; break;
-    case UI_MEDIA_CONTROLLER_DISCIPLE: newValue = diskDiscipleFlipA; break;
-    case UI_MEDIA_CONTROLLER_DIDAKTIK: newValue = diskDidaktikFlipA; break;
+    switch( disk_drive_active_controller() ) {
+    case FUSE_DISK_CONTROLLER_PLUS3:    newValue = diskPlus3FlipA; break;
+    case FUSE_DISK_CONTROLLER_BETA:     newValue = diskTrDosFlipA; break;
+    case FUSE_DISK_CONTROLLER_OPUS:     newValue = diskOpusFlipA; break;
+    case FUSE_DISK_CONTROLLER_DISCIPLE: newValue = diskDiscipleFlipA; break;
+    case FUSE_DISK_CONTROLLER_DIDAKTIK: newValue = diskDidaktikFlipA; break;
     default:                           newValue = diskPlusDFlipA; break;
     }
   }
@@ -1445,12 +1446,12 @@ save_as_exit:
   bool newValue = NO;
 
   if( machine_current ) {
-    switch( ui_media_active_disk_controller() ) {
-    case UI_MEDIA_CONTROLLER_PLUS3:    newValue = diskPlus3FlipB; break;
-    case UI_MEDIA_CONTROLLER_BETA:     newValue = diskTrDosFlipB; break;
-    case UI_MEDIA_CONTROLLER_OPUS:     newValue = diskOpusFlipB; break;
-    case UI_MEDIA_CONTROLLER_DISCIPLE: newValue = diskDiscipleFlipB; break;
-    case UI_MEDIA_CONTROLLER_DIDAKTIK: newValue = diskDidaktikFlipB; break;
+    switch( disk_drive_active_controller() ) {
+    case FUSE_DISK_CONTROLLER_PLUS3:    newValue = diskPlus3FlipB; break;
+    case FUSE_DISK_CONTROLLER_BETA:     newValue = diskTrDosFlipB; break;
+    case FUSE_DISK_CONTROLLER_OPUS:     newValue = diskOpusFlipB; break;
+    case FUSE_DISK_CONTROLLER_DISCIPLE: newValue = diskDiscipleFlipB; break;
+    case FUSE_DISK_CONTROLLER_DIDAKTIK: newValue = diskDidaktikFlipB; break;
     default:                           newValue = diskPlusDFlipB; break;
     }
   }
@@ -1463,12 +1464,12 @@ save_as_exit:
   bool newValue = NO;
 
   if( machine_current ) {
-    switch( ui_media_active_disk_controller() ) {
-    case UI_MEDIA_CONTROLLER_PLUS3:    newValue = diskPlus3WpA; break;
-    case UI_MEDIA_CONTROLLER_BETA:     newValue = diskTrDosWpA; break;
-    case UI_MEDIA_CONTROLLER_OPUS:     newValue = diskOpusWpA; break;
-    case UI_MEDIA_CONTROLLER_DISCIPLE: newValue = diskDiscipleWpA; break;
-    case UI_MEDIA_CONTROLLER_DIDAKTIK: newValue = diskDidaktikWpA; break;
+    switch( disk_drive_active_controller() ) {
+    case FUSE_DISK_CONTROLLER_PLUS3:    newValue = diskPlus3WpA; break;
+    case FUSE_DISK_CONTROLLER_BETA:     newValue = diskTrDosWpA; break;
+    case FUSE_DISK_CONTROLLER_OPUS:     newValue = diskOpusWpA; break;
+    case FUSE_DISK_CONTROLLER_DISCIPLE: newValue = diskDiscipleWpA; break;
+    case FUSE_DISK_CONTROLLER_DIDAKTIK: newValue = diskDidaktikWpA; break;
     default:                           newValue = diskPlusDWpA; break;
     }
   }
@@ -1481,12 +1482,12 @@ save_as_exit:
   bool newValue = NO;
 
   if( machine_current ) {
-    switch( ui_media_active_disk_controller() ) {
-    case UI_MEDIA_CONTROLLER_PLUS3:    newValue = diskPlus3WpB; break;
-    case UI_MEDIA_CONTROLLER_BETA:     newValue = diskTrDosWpB; break;
-    case UI_MEDIA_CONTROLLER_OPUS:     newValue = diskOpusWpB; break;
-    case UI_MEDIA_CONTROLLER_DISCIPLE: newValue = diskDiscipleWpB; break;
-    case UI_MEDIA_CONTROLLER_DIDAKTIK: newValue = diskDidaktikWpB; break;
+    switch( disk_drive_active_controller() ) {
+    case FUSE_DISK_CONTROLLER_PLUS3:    newValue = diskPlus3WpB; break;
+    case FUSE_DISK_CONTROLLER_BETA:     newValue = diskTrDosWpB; break;
+    case FUSE_DISK_CONTROLLER_OPUS:     newValue = diskOpusWpB; break;
+    case FUSE_DISK_CONTROLLER_DISCIPLE: newValue = diskDiscipleWpB; break;
+    case FUSE_DISK_CONTROLLER_DIDAKTIK: newValue = diskDidaktikWpB; break;
     default:                           newValue = diskPlusDWpB; break;
     }
   }
@@ -2202,7 +2203,7 @@ save_as_exit:
   utils_close_file( &file );
   if( libspec_error != LIBSPECTRUM_ERROR_NONE ) return;
 
-  snap = rzx_get_initial_snapshot();
+  snap = rzx_get_current_initial_snapshot();
   if( !snap ) {
     /* We need to load an external snapshot. */
     snapshot = cocoaui_openpanel_get_filename( @"Load Replay Snapshot",
@@ -2381,19 +2382,19 @@ save_as_exit:
   char *filename = NULL;
   NSArray *fileTypes;
   NSString *message;
-  ui_media_drive_info_t *drive_info = NULL;
+  disk_drive_info_t *drive_info = NULL;
 
   [[DisplayOpenGLView instance] pause];
  
-  switch( ui_media_active_disk_controller() ) {
-  case UI_MEDIA_CONTROLLER_PLUS3:    fileTypes = plus3FileTypes; break;
-  case UI_MEDIA_CONTROLLER_BETA:     fileTypes = betaFileTypes; break;
-  case UI_MEDIA_CONTROLLER_OPUS:     fileTypes = opusFileTypes; break;
-  case UI_MEDIA_CONTROLLER_DIDAKTIK: fileTypes = didaktikFileTypes; break;
+  switch( disk_drive_active_controller() ) {
+  case FUSE_DISK_CONTROLLER_PLUS3:    fileTypes = plus3FileTypes; break;
+  case FUSE_DISK_CONTROLLER_BETA:     fileTypes = betaFileTypes; break;
+  case FUSE_DISK_CONTROLLER_OPUS:     fileTypes = opusFileTypes; break;
+  case FUSE_DISK_CONTROLLER_DIDAKTIK: fileTypes = didaktikFileTypes; break;
   default:                           fileTypes = plusdFileTypes; break;
   }
 
-  drive_info = ui_media_drive_find( ui_media_active_disk_controller(), drive );
+  drive_info = disk_drive_find( disk_drive_active_controller(), drive );
   if( !drive_info ) {
     [[DisplayOpenGLView instance] unpause];
     return;
@@ -2501,24 +2502,39 @@ save_as_exit:
   return 0;
 }
 
+-(NSString*) saveFilename:(NSString*)title
+{
+  char *filename;
+  NSString *path;
+
+  [[DisplayOpenGLView instance] pause];
+  filename = cocoaui_savepanel_get_filename( title, nil );
+  [[DisplayOpenGLView instance] unpause];
+
+  if( !filename ) return nil;
+  path = @(filename);
+  free( filename );
+  return path;
+}
+
 -(int) diskWrite:(int)which saveAs:(bool)saveas
 {
   char *filename = NULL;
   NSArray *fileTypes;
   int err;
-  ui_media_drive_info_t *drive_info = NULL;
+  disk_drive_info_t *drive_info = NULL;
   
   [[DisplayOpenGLView instance] pause];
   
-  switch( ui_media_active_disk_controller() ) {
-  case UI_MEDIA_CONTROLLER_PLUS3:    fileTypes = @[@"dsk"]; break;
-  case UI_MEDIA_CONTROLLER_BETA:     fileTypes = @[@"trd", @"scl", @"udi", @"fdi"]; break;
-  case UI_MEDIA_CONTROLLER_DIDAKTIK: fileTypes = @[@"d40", @"d80"]; break;
-  case UI_MEDIA_CONTROLLER_OPUS:     fileTypes = @[@"opd", @"opu", @"dsk"]; break;
+  switch( disk_drive_active_controller() ) {
+  case FUSE_DISK_CONTROLLER_PLUS3:    fileTypes = @[@"dsk"]; break;
+  case FUSE_DISK_CONTROLLER_BETA:     fileTypes = @[@"trd", @"scl", @"udi", @"fdi"]; break;
+  case FUSE_DISK_CONTROLLER_DIDAKTIK: fileTypes = @[@"d40", @"d80"]; break;
+  case FUSE_DISK_CONTROLLER_OPUS:     fileTypes = @[@"opd", @"opu", @"dsk"]; break;
   default:                           fileTypes = @[@"mgt", @"img"]; break;
   }
   
-  drive_info = ui_media_drive_find( ui_media_active_disk_controller(), which );
+  drive_info = disk_drive_find( disk_drive_active_controller(), which );
   if( !drive_info )  { [[DisplayOpenGLView instance] unpause]; return 1; }
 
   if( drive_info->fdd->disk.filename == NULL )
@@ -2532,7 +2548,7 @@ save_as_exit:
   }
   
   /* We will be calling this from the Emulator thread */
-  err = ui_media_drive_save_with_filename( drive_info, filename );
+  err = disk_drive_save_with_filename( drive_info, filename );
   
   /* If we had a filename already it will only have been here - use the filename
      we have used to write the file */

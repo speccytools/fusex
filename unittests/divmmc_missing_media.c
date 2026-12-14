@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "fuse.h"
+#include "ui/null/fusex_lifecycle.h"
 #include "machine.h"
 #include "settings.h"
 #include "spectrum.h"

@@ -21,8 +21,7 @@
 #include "sound.h"
 
 #ifdef ENABLE_AUTOMATION
-#include "automation/artifacts.h"
-#include "automation/automation.h"
+#include "automation/host-services.h"
 #endif
 
 static int sample_rate, channels;
@@ -31,10 +30,10 @@ int
 sound_lowlevel_init( const char *device, int *freqptr, int *stereoptr )
 {
 #ifdef ENABLE_AUTOMATION
-  if( automation_capture_audio_enabled() ) {
+  if( host_services_audio_enabled() ) {
     sample_rate = *freqptr;
     channels = *stereoptr == SOUND_STEREO_AY_NONE ? 1 : 2;
-    automation_artifacts_audio_initialized( sample_rate, channels );
+    host_services_audio_init( sample_rate, channels );
     return 0;
   }
 #endif
@@ -50,6 +49,6 @@ void
 sound_lowlevel_frame( libspectrum_signed_word *data, int len )
 {
 #ifdef ENABLE_AUTOMATION
-  automation_capture_pcm( data, len, sample_rate, channels );
+  host_services_audio( data, len, sample_rate, channels );
 #endif
 }

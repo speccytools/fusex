@@ -23,6 +23,7 @@
 */
 
 #include "config.h"
+#include "compat.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -42,6 +43,7 @@
 
 #include "display.h"
 #include "fuse.h"
+#include "fuse-engine.h"
 #include "machine.h"
 #include "movie.h"
 #include "movie_tables.h"
@@ -123,7 +125,7 @@ static int movie_paused = 0;
 
 static int frame_no, slice_no;
 
-static FILE *of = NULL;	/* out file */
+static compat_fd of;	/* out file */
 static int fmf_screen;
 static libspectrum_byte head[8];
 static int freq = 0;
@@ -189,12 +191,18 @@ get_screentype( void )
   return '$';	/* STANDARD screen */
 }
 
+static void
+movie_write( const void *buffer, size_t length, compat_fd file )
+{
+  compat_file_write( file, buffer, length );
+}
+
 #ifdef HAVE_ZLIB_H
 static void
-fwrite_compr( const void *b, size_t n, size_t m, FILE *f )
+fwrite_compr( const void *b, size_t n, size_t m, compat_fd f )
 {
   if( fmf_compr == 0 ) {
-    fwrite( b, n, m, f );
+    movie_write( b, n * m, f );
   } else {
     zstream.avail_in = n * m;
     zstream.next_in = b;
@@ -203,7 +211,7 @@ fwrite_compr( const void *b, size_t n, size_t m, FILE *f )
     do {
       deflate( &zstream, Z_NO_FLUSH );
       while( zstream.avail_out != ZBUF_SIZE ) {
-        fwrite( zbuf_o, ZBUF_SIZE - zstream.avail_out, 1, of );
+        movie_write( zbuf_o, ZBUF_SIZE - zstream.avail_out, of );
 	zstream.avail_out = ZBUF_SIZE;
 	zstream.next_out = zbuf_o;
         deflate( &zstream, Z_NO_FLUSH );
@@ -212,7 +220,7 @@ fwrite_compr( const void *b, size_t n, size_t m, FILE *f )
   }
 }
 #else	/* HAVE_ZLIB_H */
-#define fwrite_compr fwrite
+#define fwrite_compr(b, n, m, f) movie_write( (b), (n) * (m), (f) )
 #endif	/* HAVE_ZLIB_H */
 
 static void
@@ -296,23 +304,23 @@ movie_add_area( int x, int y, int w, int h )
 static void
 movie_start_fmf( const char *name )
 {
-  if( ( of = fopen(name, "wb") ) == NULL ) {  /* trunc old file ? or append ? */
+  if( ( of = compat_file_open( name, COMPAT_FILE_WRITE ) ) == COMPAT_FILE_OPEN_FAILED ) {
     ui_error( UI_ERROR_ERROR, "error opening movie file '%s': %s", name,
               strerror( errno ) );
     return;
   }
 #ifdef WORDS_BIGENDIAN
-  fwrite( "FMF_V1E", 7, 1, of );	/* write magic header Fuse Movie File */
+  movie_write( "FMF_V1E", 7, of );	/* write magic header Fuse Movie File */
 #else	/* WORDS_BIGENDIAN */
-  fwrite( "FMF_V1e", 7, 1, of );	/* write magic header Fuse Movie File */
+  movie_write( "FMF_V1e", 7, of );	/* write magic header Fuse Movie File */
 #endif	/* WORDS_BIGENDIAN */
 #ifdef HAVE_ZLIB_H
   if( option_enumerate_movie_movie_compr() == 0 ) {
     fmf_compr = 0;
-    fwrite( "U", 1, 1, of );		/* not compressed */
+    movie_write( "U", 1, of );		/* not compressed */
   } else {
     fmf_compr = Z_DEFAULT_COMPRESSION;
-    fwrite( "Z", 1, 1, of );		/* compressed */
+    movie_write( "Z", 1, of );		/* compressed */
   }
   if( fmf_compr != 0 ) {
     zstream.zalloc = Z_NULL;
@@ -323,7 +331,7 @@ movie_start_fmf( const char *name )
     deflateInit( &zstream, fmf_compr );
   }
 #else	/* HAVE_ZLIB_H */
-  fwrite( "U", 1, 1, of );		/* cannot be compressed */
+  movie_write( "U", 1, of );		/* cannot be compressed */
 #endif	/* HAVE_ZLIB_H */
   movie_init_sound( settings_current.sound_freq, sound_channels == 2 );
   head[0] = settings_current.frame_rate;
@@ -334,12 +342,12 @@ movie_start_fmf( const char *name )
   head[5] = freq >> 8;
   head[6] = stereo;
   head[7] = '\n';	/* padding */
-  fwrite( head, 8, 1, of );		/* write initial params */
+  movie_write( head, 8, of );		/* write initial params */
   movie_add_area( 0, 0, 40, 240 );
 }
 
-void
-movie_start( const char *name )	/* some init, open file (name)*/
+static int
+movie_start_target( const char *name, int confirm_overwrite )
 {
   char *name_with_ext = NULL;
 
@@ -353,24 +361,44 @@ movie_start( const char *name )	/* some init, open file (name)*/
     name = name_with_ext;
   }
 
-  if( compat_file_exists( name ) ) {
+  if( confirm_overwrite && compat_file_exists( name ) ) {
     const char *basename = strrchr( name, FUSE_DIR_SEP_CHR );
     basename = basename ? basename + 1 : name;
 
     if( !ui_query( "%s already exists.\nDo you want to overwrite it?",
                    basename ) ) {
       libspectrum_free( name_with_ext );
-      return;
+      return 1;
     }
   }
 
   movie_start_fmf( name );
   libspectrum_free( name_with_ext );
-  if( of == NULL ) return;
+  if( of == COMPAT_FILE_OPEN_FAILED ) return 1;
 
   movie_recording = 1;
   ui_menu_activate( UI_MENU_ITEM_FILE_MOVIE_RECORDING, 1 );
   ui_menu_activate( UI_MENU_ITEM_FILE_MOVIE_PAUSE, 1 );
+  return 0;
+}
+
+void
+movie_start( const char *name )
+{
+  movie_start_target( name, 1 );
+}
+
+int
+movie_start_authorized( const char *name )
+{
+  if( movie_recording || movie_paused ) return 1;
+  return movie_start_target( name, 0 );
+}
+
+int
+movie_is_active( void )
+{
+  return movie_recording || movie_paused;
 }
 
 void
@@ -388,7 +416,7 @@ movie_stop( void )
         zstream.next_out = zbuf_o;
         deflate( &zstream, Z_SYNC_FLUSH );
         if( zstream.avail_out != ZBUF_SIZE )
-          fwrite( zbuf_o, ZBUF_SIZE - zstream.avail_out, 1, of );
+          movie_write( zbuf_o, ZBUF_SIZE - zstream.avail_out, of );
       } while ( zstream.avail_out != ZBUF_SIZE );
       deflateEnd( &zstream );
       fmf_compr = -1;
@@ -397,7 +425,7 @@ movie_stop( void )
 #endif	/* HAVE_ZLIB_H */
   format = '?';
   if( of ) {
-    fclose( of );
+    compat_file_close( of );
     of = NULL;
   }
 #ifdef MOVIE_DEBUG_PRINT
@@ -422,6 +450,57 @@ movie_pause( void )
     movie_paused = 1;
     ui_menu_activate( UI_MENU_ITEM_FILE_MOVIE_PAUSE, 1 );
   }
+}
+
+fuse_host_operation_result
+fuse_host_copy_movie_state( fuse_movie_state *state )
+{
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  if( !state ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  *state = FUSE_MOVIE_IDLE;
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  if( movie_recording ) *state = FUSE_MOVIE_RECORDING;
+  else if( movie_paused ) *state = FUSE_MOVIE_PAUSED;
+  return FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_start_movie( const char *path )
+{
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  int error;
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  if( !path || !*path ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  if( movie_is_active() ) return FUSE_HOST_OPERATION_BUSY;
+
+  fuse_engine_begin_operation();
+  fuse_emulation_pause();
+  error = movie_start_authorized( path );
+  fuse_emulation_unpause();
+  fuse_engine_end_operation();
+  return error ? FUSE_HOST_OPERATION_MEDIA_ERROR : FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_toggle_movie_pause( void )
+{
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  fuse_engine_begin_operation();
+  movie_pause();
+  fuse_engine_end_operation();
+  return FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_stop_movie( void )
+{
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  fuse_engine_begin_operation();
+  movie_stop();
+  fuse_engine_end_operation();
+  return FUSE_HOST_OPERATION_OK;
 }
 
 void

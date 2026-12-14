@@ -48,6 +48,13 @@ volatile int debugger_breakpoints_remove_pending = 0;
 /* The next breakpoint ID to use */
 static size_t next_breakpoint_id;
 
+/* Commands run synchronously but can unlink either of these list nodes.
+   Keep every active dispatch cursor up to date before releasing a node. */
+static struct breakpoint_dispatch {
+  GSList *current, *next;
+  struct breakpoint_dispatch *outer;
+} *active_dispatch;
+
 /* Textual representations of the breakpoint types and lifetimes */
 const char *debugger_breakpoint_type_text[] = {
   "Execute", "Read", "Write", "Port Read", "Port Write", "Time", "Event",
@@ -223,75 +230,105 @@ breakpoint_add( debugger_breakpoint_type type, debugger_breakpoint_value value,
   if( type == DEBUGGER_BREAKPOINT_TYPE_TIME )
     event_add( value.time.tstates, debugger_breakpoint_event );
 
-  ui_breakpoints_updated();
+  if( !debugger_host_context() ) ui_breakpoints_updated();
 
   return 0;
+}
+
+static void
+unlink_breakpoint( GSList *link )
+{
+  struct breakpoint_dispatch *dispatch;
+  debugger_breakpoint *bp = link->data;
+
+  for( dispatch = active_dispatch; dispatch; dispatch = dispatch->outer ) {
+    if( dispatch->current == link ) dispatch->current = NULL;
+    if( dispatch->next == link ) dispatch->next = link->next;
+  }
+  debugger_breakpoints = g_slist_delete_link( debugger_breakpoints, link );
+  free_breakpoint( bp, NULL );
+}
+
+/* Run the commands of every breakpoint that matches. With stop_on_hit, stop
+   after the first match; return whether any breakpoint matched. */
+static int
+dispatch_breakpoints( int ( *matches )( debugger_breakpoint *, void * ),
+                      void *context, int stop_on_hit )
+{
+  struct breakpoint_dispatch dispatch = { NULL, debugger_breakpoints,
+                                          active_dispatch };
+  int signal_breakpoints_updated = 0;
+  int hit = 0;
+
+  active_dispatch = &dispatch;
+  while( dispatch.next ) {
+    debugger_breakpoint *bp = dispatch.next->data;
+    dispatch.current = dispatch.next;
+    dispatch.next = dispatch.current->next;
+    if( !matches( bp, context ) ) continue;
+
+    hit = 1;
+    debugger_mode = DEBUGGER_MODE_HALTED;
+    debugger_command_evaluate( bp->commands );
+    if( dispatch.current && bp->life == DEBUGGER_BREAKPOINT_LIFE_ONESHOT ) {
+      unlink_breakpoint( dispatch.current );
+      signal_breakpoints_updated = 1;
+    }
+    if( stop_on_hit ) break;
+  }
+  active_dispatch = dispatch.outer;
+  if( signal_breakpoints_updated && !debugger_host_context() )
+    ui_breakpoints_updated();
+  return hit;
+}
+
+void
+debugger_dispatch_breakpoints( int ( *matches )( debugger_breakpoint *,
+                                                 void * ),
+                               void *context )
+{
+  dispatch_breakpoints( matches, context, 0 );
+}
+
+struct breakpoint_hit {
+  debugger_breakpoint_type type;
+  libspectrum_dword value;
+};
+
+static int
+matches_hit( debugger_breakpoint *bp, void *context )
+{
+  const struct breakpoint_hit *hit = context;
+  return breakpoint_check( bp, hit->type, hit->value );
 }
 
 /* Check whether the debugger should become active at this point */
 int
 debugger_check( debugger_breakpoint_type type, libspectrum_dword value )
 {
-  GSList *ptr; debugger_breakpoint *bp;
-  GSList *ptr_next;
-
-  int signal_breakpoints_updated = 0;
-  int trapped_by_gdbserver = 0;
+  struct breakpoint_hit hit = { type, value };
 
   if( debugger_breakpoints_remove_pending ) {
     debugger_breakpoints_remove_pending = 0;
     debugger_breakpoint_remove_all();
   }
 
-  switch( debugger_mode ) {
+  if( debugger_mode == DEBUGGER_MODE_INACTIVE ) return 0;
+  if( debugger_mode == DEBUGGER_MODE_HALTED ) return 1;
 
-  case DEBUGGER_MODE_INACTIVE: return 0;
-
-  case DEBUGGER_MODE_ACTIVE:
-    for( ptr = debugger_breakpoints; ptr; ptr = ptr_next ) {
-
-      bp = ptr->data;
-      ptr_next = ptr->next;
-
-      if( breakpoint_check( bp, type, value ) ) {
-        debugger_mode = DEBUGGER_MODE_HALTED;
-        debugger_command_evaluate( bp->commands );
-
-        if( bp->life == DEBUGGER_BREAKPOINT_LIFE_ONESHOT ) {
-          debugger_breakpoints = g_slist_remove( debugger_breakpoints, bp );
-          libspectrum_free( bp );
-          signal_breakpoints_updated = 1;
-        }
-        
-        // Activate gdbserver with breakpoint trap reason
-        extern char gdbserver_debugging_enabled;
-        extern int gdbserver_activate_with_reason(int trap_reason);
-        if (gdbserver_debugging_enabled) {
-            gdbserver_activate_with_reason(DEBUG_TRAP_REASON_BREAKPOINT);
-            trapped_by_gdbserver = 1;
-
-            /* The trap above re-enters on this same thread and runs gdbserver
-               actions that can add, remove, or clear breakpoints, leaving ptr
-               and ptr_next dangling. Stop here; debugger_check() re-runs on the
-               next instruction from a fresh list head. */
-            break;
-        }
-      }
-
-    }
-    break;
-
-  case DEBUGGER_MODE_HALTED: return 1;
-
+  /* A gdbserver client takes over at the first breakpoint hit, in place of
+     the UI debugger. */
+  if( dispatch_breakpoints( matches_hit, &hit, gdbserver_debugging_enabled ) &&
+      gdbserver_debugging_enabled ) {
+    gdbserver_activate_with_reason( DEBUG_TRAP_REASON_BREAKPOINT );
+    return 0;
   }
 
-  if( signal_breakpoints_updated )
-      ui_breakpoints_updated();
-
-  if( trapped_by_gdbserver ) return 0;
-
-  /* Debugger mode could have been reset by a breakpoint command */
-  return ( debugger_mode == DEBUGGER_MODE_HALTED );
+  /* Debugger mode could have been reset by a breakpoint command. */
+  if( debugger_mode != DEBUGGER_MODE_HALTED ) return 0;
+  if( type == DEBUGGER_BREAKPOINT_TYPE_READ || type == DEBUGGER_BREAKPOINT_TYPE_WRITE )
+    debugger_note_watchpoint( type, value );
+  return 1;
 }
 
 void
@@ -409,10 +446,6 @@ debugger_breakpoint_remove( size_t id )
 
   bp = get_breakpoint_by_id( id ); if( !bp ) return 1;
 
-  debugger_breakpoints = g_slist_remove( debugger_breakpoints, bp );
-  if( debugger_mode == DEBUGGER_MODE_ACTIVE && !debugger_breakpoints )
-    debugger_mode = DEBUGGER_MODE_INACTIVE;
-
   /* If this was a timed breakpoint, remove the event as well */
   if( bp->type == DEBUGGER_BREAKPOINT_TYPE_TIME ) {
 
@@ -424,9 +457,14 @@ debugger_breakpoint_remove( size_t id )
     event_foreach( remove_time, &remove );
   }
 
-  libspectrum_free( bp );
+  GSList *link;
+  for( link = debugger_breakpoints; link && link->data != bp; link = link->next )
+    ;
+  unlink_breakpoint( link );
+  if( debugger_mode == DEBUGGER_MODE_ACTIVE && !debugger_breakpoints )
+    debugger_mode = DEBUGGER_MODE_INACTIVE;
 
-  ui_breakpoints_updated();
+  if( !debugger_host_context() ) ui_breakpoints_updated();
 
   return 0;
 }
@@ -478,8 +516,6 @@ int
 debugger_breakpoint_clear( libspectrum_word address )
 {
   GSList *ptr;
-  gpointer ptr_data;
-
   int found = 0;
 
   while( 1 ) {
@@ -490,12 +526,10 @@ debugger_breakpoint_clear( libspectrum_word address )
 
     found++;
 
-    ptr_data = ptr->data;
-    debugger_breakpoints = g_slist_remove( debugger_breakpoints, ptr_data );
+    unlink_breakpoint( ptr );
     if( debugger_mode == DEBUGGER_MODE_ACTIVE && !debugger_breakpoints )
       debugger_mode = DEBUGGER_MODE_INACTIVE;
 
-    free_breakpoint( ptr_data, NULL );
   }
 
   if( !found ) {
@@ -505,7 +539,7 @@ debugger_breakpoint_clear( libspectrum_word address )
       ui_error( UI_ERROR_ERROR, "No breakpoint at 0x%04x", address );
     }
   } else {
-      ui_breakpoints_updated();
+    if( !debugger_host_context() ) ui_breakpoints_updated();
   }
 
   return 0;
@@ -532,6 +566,9 @@ find_breakpoint_by_address( gconstpointer data, gconstpointer user_data )
 int
 debugger_breakpoint_remove_all( void )
 {
+  struct breakpoint_dispatch *dispatch;
+  for( dispatch = active_dispatch; dispatch; dispatch = dispatch->outer )
+    dispatch->current = dispatch->next = NULL;
   g_slist_foreach( debugger_breakpoints, free_breakpoint, NULL );
   g_slist_free( debugger_breakpoints ); debugger_breakpoints = NULL;
 
@@ -541,7 +578,7 @@ debugger_breakpoint_remove_all( void )
   /* Restart the breakpoint numbering */
   next_breakpoint_id = 1;
 
-  ui_breakpoints_updated();
+  if( !debugger_host_context() ) ui_breakpoints_updated();
 
   return 0;
 }

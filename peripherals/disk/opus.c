@@ -64,7 +64,7 @@ int opus_active = 0;
 
 static wd_fdc *opus_fdc;
 static fdd_t opus_drives[ OPUS_NUM_DRIVES ];
-static ui_media_drive_info_t opus_ui_drives[ OPUS_NUM_DRIVES ];
+static disk_drive_info_t opus_ui_drives[ OPUS_NUM_DRIVES ];
 
 static libspectrum_byte *opus_ram;
 static int opus_ram_allocated;
@@ -74,6 +74,7 @@ static libspectrum_byte data_reg_a, data_dir_a, control_a;
 static libspectrum_byte data_reg_b, data_dir_b, control_b;
 
 static void opus_reset( int hard_reset );
+static void opus_motoron( fdd_t *d GCC_UNUSED, int on );
 static void opus_memory_map( void );
 static void opus_enabled_snapshot( libspectrum_snap *snap );
 static void opus_from_snapshot( libspectrum_snap *snap );
@@ -144,6 +145,7 @@ opus_init( void *context )
   fdd_t *d;
 
   opus_fdc = wd_fdc_alloc_fdc( WD1770, 0, WD_FLAG_DRQ );
+  opus_fdc->fdd_motoron = &opus_motoron;
 
   for( i = 0; i < OPUS_NUM_DRIVES; i++ ) {
     d = &opus_drives[ i ];
@@ -171,7 +173,7 @@ opus_init( void *context )
   periph_register( PERIPH_TYPE_OPUS, &opus_periph );
   for( i = 0; i < OPUS_NUM_DRIVES; i++ ) {
     opus_ui_drives[ i ].fdd = &opus_drives[ i ];
-    ui_media_drive_register( &opus_ui_drives[ i ] );
+    disk_drive_register( &opus_ui_drives[ i ] );
   }
 
   periph_register_paging_events( event_type_string, &page_event,
@@ -266,6 +268,18 @@ opus_activate( void )
 }
 
 /*
+The FDC motor output is shared by both drives, independent of drive select.
+*/
+static void
+opus_motoron( fdd_t *d GCC_UNUSED, int on )
+{
+  int i;
+
+  for( i = 0; i < OPUS_NUM_DRIVES; i++ )
+    fdd_motoron( &opus_drives[ i ], on );
+}
+
+/*
  * opus_6821_access( reg, data, dir )
  *
  * reg - register to access:
@@ -303,10 +317,6 @@ opus_6821_access( libspectrum_byte reg, libspectrum_byte data,
         fdd_select( &opus_drives[ drive ], 1 );
 
         if( opus_fdc->current_drive != &opus_drives[ drive ] ) {
-          if( opus_fdc->current_drive->motoron ) {        /* swap motoron */
-            fdd_motoron( &opus_drives[ (!drive) ], 0 );
-            fdd_motoron( &opus_drives[ drive ], 1 );
-          }
           opus_fdc->current_drive = &opus_drives[ drive ];
         }
       } else {
@@ -314,8 +324,11 @@ opus_6821_access( libspectrum_byte reg, libspectrum_byte data,
       }
     } else {
       if( control_a & 0x04 ) {
-        /* printer never busy (bit 6) */
-        data_reg_a &= ~0x40;
+        /* Bit 6 is high when the printer is busy or disconnected. */
+        if( settings_current.printer )
+          data_reg_a &= ~0x40;
+        else
+          data_reg_a |= 0x40;
         return data_reg_a;
       } else {
         return data_dir_a;
@@ -374,7 +387,7 @@ opus_disk_insert( opus_drive_number which, const char *filename,
     fuse_abort();
   }
 
-  return ui_media_drive_insert( &opus_ui_drives[ which ], filename, autoload );
+  return disk_drive_insert( &opus_ui_drives[ which ], filename, autoload );
 }
 
 fdd_t *
@@ -656,10 +669,10 @@ ui_drive_get_params_2( void )
   return &fdd_params[ option_enumerate_diskoptions_drive_opus2_type() ];
 }
 
-static ui_media_drive_info_t opus_ui_drives[ OPUS_NUM_DRIVES ] = {
+static disk_drive_info_t opus_ui_drives[ OPUS_NUM_DRIVES ] = {
   {
     /* .name = */ "Opus Disk 1",
-    /* .controller_index = */ UI_MEDIA_CONTROLLER_OPUS,
+    /* .controller_index = */ FUSE_DISK_CONTROLLER_OPUS,
     /* .drive_index = */ OPUS_DRIVE_1,
     /* .menu_item_parent = */ UI_MENU_ITEM_MEDIA_DISK_OPUS,
     /* .menu_item_top = */ UI_MENU_ITEM_MEDIA_DISK_OPUS_1,
@@ -671,7 +684,7 @@ static ui_media_drive_info_t opus_ui_drives[ OPUS_NUM_DRIVES ] = {
   },
   {
     /* .name = */ "Opus Disk 2",
-    /* .controller_index = */ UI_MEDIA_CONTROLLER_OPUS,
+    /* .controller_index = */ FUSE_DISK_CONTROLLER_OPUS,
     /* .drive_index = */ OPUS_DRIVE_2,
     /* .menu_item_parent = */ UI_MENU_ITEM_MEDIA_DISK_OPUS,
     /* .menu_item_top = */ UI_MENU_ITEM_MEDIA_DISK_OPUS_2,

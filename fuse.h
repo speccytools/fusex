@@ -37,8 +37,8 @@ extern const char *fuse_progname;	/* argv[0] */
 extern int fuse_exiting;		/* Shall we exit now? */
 
 extern int fuse_emulation_paused;	/* Is Spectrum emulation paused? */
-int fuse_emulation_pause(void);		/* Stop and start emulation */
-int fuse_emulation_unpause(void);
+int fuse_emulation_pause( void );
+int fuse_emulation_unpause( void );
 
 #ifdef UI_WIN32
 int fuse_main(int argc, char **argv);
@@ -46,12 +46,17 @@ int fuse_main(int argc, char **argv);
 
 void fuse_abort( void ) GCC_NORETURN;	/* Emergency shutdown */
 
-int fuse_init(int argc, char **argv);
-
-int fuse_end(void);                     /* Tidy-up function called at end of
-                                           emulation */
-
 extern libspectrum_creator *fuse_creator; /* Creator information for file
 					     formats which support this */
+
+/* Engine implementation hooks; not part of the host API. */
+/* Coordinate changes preserve elapsed time; replacement interrupts an active
+   budget. These do nothing during frame/legacy execution or between turns. */
+void fuse_budget_rebase( unsigned long before, unsigned long after );
+void fuse_budget_interrupt( void );
+
+/* Record reported ROM errors during host preparation/mutations, including
+   legacy void callbacks which disable their peripheral. Not fatal recovery. */
+void fuse_host_resource_error( void );
 
 #endif			/* #ifndef FUSE_FUSE_H */

@@ -21,17 +21,22 @@
 
 if UI_NULL
 
-fuse_SOURCES += $(ui_null_files)
+FUSE_UI_SOURCES += $(ui_null_files)
+FUSE_UI_BACKEND_CFILES += $(ui_null_files)
+fuse_SOURCES += ui/null/fusex_lifecycle.c
 
 BUILT_SOURCES += $(ui_null_built)
 
 all-local: @FUSEX_LIB@
 
+# The program's own objects less its entry point, and the whole engine archive:
+# nothing in the library references most of the engine, which the host calls.
 @FUSEX_LIB@: fuse$(EXEEXT)
-	$(AM_V_GEN)objects=`echo " $(fuse_OBJECTS) " | sed 's| main\.$(OBJEXT) | |g'`; \
-	libraries=`echo " $(fuse_LDADD) " | sed 's| -lspectrum | |g'`; \
-	$(CCLD) @FUSEX_LDFLAGS@ $(LDFLAGS) -o $@ $$objects $$libraries \
-	  @LIBSPECTRUM_ARCHIVE@ @LIBSPECTRUM_PRIVATE_LIBS@ $(LIBS)
+	$(AM_V_GEN)objects=`echo " $(fuse_OBJECTS) " | sed 's| fuse-main\.$(OBJEXT) | |g'`; \
+	libraries=`echo " $(fuse_LDADD) $(FUSE_CORE_LIBS) " | sed -e 's| libfuse\.la | |g' -e 's| -lspectrum | |g'`; \
+	$(CCLD) @FUSEX_LDFLAGS@ $(LDFLAGS) -o $@ $$objects \
+	  @FUSEX_WHOLE_ARCHIVE@ .libs/libfuse.a @FUSEX_NO_WHOLE_ARCHIVE@ \
+	  $$libraries @LIBSPECTRUM_ARCHIVE@ @LIBSPECTRUM_PRIVATE_LIBS@ $(LIBS)
 
 CLEANFILES += @FUSEX_LIB@
 

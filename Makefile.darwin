@@ -17,10 +17,11 @@ XCODEBUILD_BUILD_ARGS = MACOSX_DEPLOYMENT_TARGET="$(MACOSX_DEPLOYMENT_TARGET)" $
 ARCHIVE_PATH ?= ./build/FuseX.xcarchive
 
 # libfusex, the shared library shipped in the bundle, and the libspectrum it
-# absorbs. Built out of tree so the autotools build does not fight the app
-# build over the source root. LIBFUSEX_BUILD_DIR is the path
+# absorbs. Both are built out of tree so the autotools builds do not fight the
+# app build over the source roots. LIBFUSEX_BUILD_DIR is the path
 # FuseX.xcodeproj copies into Frameworks.
 LIBSPECTRUM_DIR = 3rdparty/libspectrum
+LIBSPECTRUM_BUILD_DIR = build/libspectrum
 LIBSPECTRUM_PREFIX = $(CURDIR)/build/libspectrum-installed
 LIBFUSEX_BUILD_DIR = build/libfusex
 
@@ -153,8 +154,11 @@ libspectrum:
 	@echo "Building libspectrum..."
 	cd $(LIBSPECTRUM_DIR) && \
 	if test -f Makefile; then $(MAKE) distclean; fi && \
-	./autogen.sh && \
-	CFLAGS="$(ARCH_FLAGS)" CPPFLAGS= LDFLAGS="$(ARCH_FLAGS)" ./configure --without-libgcrypt --without-bzip2 --with-fake-glib \
+	./autogen.sh
+	@rm -rf "$(LIBSPECTRUM_BUILD_DIR)"
+	@mkdir -p $(LIBSPECTRUM_BUILD_DIR)
+	cd $(LIBSPECTRUM_BUILD_DIR) && \
+	CFLAGS="$(ARCH_FLAGS)" CPPFLAGS= LDFLAGS="$(ARCH_FLAGS)" $(CURDIR)/$(LIBSPECTRUM_DIR)/configure --without-libgcrypt --without-bzip2 --with-fake-glib \
 		--disable-shared --with-pic --prefix="$(LIBSPECTRUM_PREFIX)" && \
 	$(MAKE) && \
 	$(MAKE) install

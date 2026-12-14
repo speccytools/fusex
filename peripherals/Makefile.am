@@ -20,7 +20,7 @@
 ##
 ## E-mail: philip-fuse@shadowmagic.org.uk
 
-fuse_SOURCES += \
+libfuse_la_SOURCES += \
                 peripherals/dck.c \
                 peripherals/expansion_bus.c \
                 peripherals/if1.c \
@@ -49,6 +49,7 @@ fuse_SOURCES += \
                 peripherals/disk/didaktik.c \
                 peripherals/disk/disciple.c \
                 peripherals/disk/disk.c \
+                peripherals/disk/drive.c \
                 peripherals/disk/fdd.c \
                 peripherals/disk/opus.c \
                 peripherals/disk/plusd.c \
@@ -59,19 +60,21 @@ fuse_SOURCES += \
                 peripherals/ide/divmmc.c \
                 peripherals/ide/divxxx.c \
                 peripherals/ide/ide.c \
+                peripherals/ide/media.c \
                 peripherals/ide/simpleide.c \
                 peripherals/ide/zxatasp.c \
                 peripherals/ide/zxcf.c \
                 peripherals/ide/zxmmc.c \
+                peripherals/ide/xxxmmc.c \
                 peripherals/spectranet.c \
                 peripherals/spectranext_esxdos.c
 
 if BUILD_SPECCYBOOT
-fuse_SOURCES += peripherals/nic/enc28j60.c
+libfuse_la_SOURCES += peripherals/nic/enc28j60.c
 endif
 
 if BUILD_SPECTRANET
-fuse_SOURCES += \
+libfuse_la_SOURCES += \
                 peripherals/flash/am29f010.c \
                 peripherals/nic/w5100.c \
                 peripherals/nic/w5100_socket.c \
@@ -174,6 +177,7 @@ noinst_HEADERS += \
                   peripherals/disk/didaktik.h \
                   peripherals/disk/disciple.h \
                   peripherals/disk/disk.h \
+                  peripherals/disk/drive.h \
                   peripherals/disk/fdd.h \
                   peripherals/disk/opus.h \
                   peripherals/disk/plusd.h \
@@ -188,6 +192,7 @@ noinst_HEADERS += \
                   peripherals/ide/zxatasp.h \
                   peripherals/ide/zxcf.h \
                   peripherals/ide/zxmmc.h \
+                  peripherals/ide/xxxmmc.h \
                   peripherals/flash/am29f010.h \
                   peripherals/nic/enc28j60.h \
                   peripherals/nic/w5100.h \

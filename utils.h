@@ -30,6 +30,10 @@
 
 typedef libspectrum_file utils_file;
 
+/* Read two little-endian bytes without advancing the pointer. Unaligned
+   buffers are supported; the caller must ensure two bytes are available. */
+libspectrum_word utils_read_le16( const libspectrum_byte *buffer );
+
 void utils_file_init( utils_file *file, const char *filename );
 void utils_file_move( utils_file *destination, utils_file *source );
 int utils_file_read( utils_file *file );
@@ -51,6 +55,7 @@ void utils_close_file( utils_file *file );
 int utils_write_file( const char *filename, const unsigned char *buffer,
 		      size_t length );
 
+int utils_file_is_readable( const char *filename );
 int utils_find_file_path( const char *filename, char *path,
                           utils_aux_type type );
 
@@ -58,6 +63,10 @@ int utils_read_screen( const char *filename, utils_file *screen );
 
 char* utils_safe_strdup( const char *src );
 
+void utils_copy_memory( libspectrum_word start, size_t length,
+                        libspectrum_byte *buffer );
+void utils_load_binary( libspectrum_word start, size_t length,
+                        const libspectrum_byte *buffer );
 int
 utils_save_binary( libspectrum_word start, size_t length,
                    const char *filename );

@@ -20,7 +20,7 @@
 ##
 ## E-mail: philip-fuse@shadowmagic.org.uk
 
-fuse_SOURCES += \
+libfuse_la_SOURCES += \
                 pokefinder/pokefinder.c \
                 pokefinder/pokemem.c
 

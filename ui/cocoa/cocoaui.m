@@ -123,6 +123,13 @@ ui_query_message( const char *message )
   return [[Emulator instance] confirm:@(message)];
 }
 
+char *
+ui_get_save_filename( const char *title )
+{
+  NSString *filename = [[Emulator instance] saveFilename:@(title)];
+  return filename ? strdup( [filename fileSystemRepresentation] ) : NULL;
+}
+
 int
 ui_tape_write( void )
 {

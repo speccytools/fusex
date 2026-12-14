@@ -34,6 +34,8 @@
 
 #include "compat.h"
 #include "debugger/debugger.h"
+#include "fuse-engine.h"
+#include "fuse.h"
 #include "if1.h"
 #include "infrastructure/startup_manager.h"
 #include "machine.h"
@@ -64,7 +66,6 @@ enum {
 */
  
 typedef struct microdrive_t {
-  utils_file file;
   char *filename;		/* old filename */
   int inserted;
   int modified;
@@ -362,15 +363,41 @@ if1_init( void *context )
   return 0;
 }
 
+static struct {
+  int slot;
+  int replace;
+  int quit;
+  utils_file file;
+} pending_microdrive;
+
+static void
+retire_microdrive( void )
+{
+  utils_file_free( &pending_microdrive.file );
+  pending_microdrive.replace = 0;
+  pending_microdrive.quit = 0;
+  fuse_engine_retire_decision( FUSE_DECISION_MICRODRIVE );
+}
+
 static void
 if1_end( void )
 {
   int m;
 
+  retire_microdrive();
+
+  if( if1_ula.fd_r >= 0 ) close( if1_ula.fd_r );
+  if( if1_ula.fd_t >= 0 ) close( if1_ula.fd_t );
+  if( if1_ula.fd_net >= 0 ) close( if1_ula.fd_net );
+  if1_ula.fd_r = if1_ula.fd_t = if1_ula.fd_net = -1;
+
   for( m = 0; m < 8; m++ ) {
     libspectrum_error error =
       libspectrum_microdrive_free( microdrive[m].cartridge );
-    if( error ) return;
+    if( error ) ui_error( UI_ERROR_ERROR, "Could not release microdrive %d", m );
+    microdrive[m].cartridge = NULL;
+    libspectrum_free( microdrive[m].filename );
+    microdrive[m].filename = NULL;
   }
 }
 
@@ -1179,19 +1206,21 @@ if1_mdr_insert_internal( int which, const char *filename,
       return 1;
     }
   } else {
-    if( utils_read_file( filename, &mdr->file ) ) {
+    utils_file source;
+    if( utils_read_file( filename, &source ) ) {
+      utils_close_file( &source );
       ui_error( UI_ERROR_ERROR, "Failed to open cartridge image" );
       return 1;
     }
 
-    if( libspectrum_microdrive_mdr_read( mdr->cartridge, mdr->file.buffer,
-                                         mdr->file.length ) ) {
-      utils_close_file( &mdr->file );
+    if( libspectrum_microdrive_mdr_read( mdr->cartridge, source.buffer,
+                                         source.length ) ) {
+      utils_close_file( &source );
       ui_error( UI_ERROR_ERROR, "Failed to open cartridge image" );
       return 1;
     }
 
-    utils_close_file( &mdr->file );
+    utils_close_file( &source );
   }
 
   mdr->inserted = 1;
@@ -1218,6 +1247,16 @@ if1_mdr_insert_loaded( int which, const utils_file *file )
 {
   if( !file || !file->filename || !file->buffer ) return 1;
   return if1_mdr_insert_internal( which, file->filename, file );
+}
+
+static void
+if1_mdr_finish_eject( int which )
+{
+  microdrive_t *mdr = &microdrive[which];
+  mdr->inserted = 0;
+  libspectrum_free( mdr->filename );
+  mdr->filename = NULL;
+  update_menu( UMENU_MDRV1 + which );
 }
 
 int
@@ -1253,13 +1292,7 @@ if1_mdr_eject( int which )
     }
   }
 
-  mdr->inserted = 0;
-  if( mdr->filename != NULL ) {
-    libspectrum_free( mdr->filename );
-    mdr->filename = NULL;
-  }
-
-  update_menu( UMENU_MDRV1 + which );
+  if1_mdr_finish_eject( which );
   return 0;
 }
 
@@ -1285,15 +1318,17 @@ if1_mdr_save( int which, int saveas )
 int
 if1_mdr_write( int which, const char *filename )
 {
-  microdrive_t *mdr = &microdrive[which];  
-  
-  libspectrum_microdrive_mdr_write( mdr->cartridge, &mdr->file.buffer,
-			            &mdr->file.length );
+  microdrive_t *mdr = &microdrive[which];
+  libspectrum_byte *buffer;
+  size_t length;
+  int error;
 
-  if( filename == NULL ) filename = mdr->filename;	/* Write over the original file */
-
-  if( utils_write_file( filename, mdr->file.buffer, mdr->file.length ) )
-    return 1;
+  if( !filename ) filename = mdr->filename;
+  if( !filename ) return 1;
+  libspectrum_microdrive_mdr_write( mdr->cartridge, &buffer, &length );
+  error = utils_write_file( filename, buffer, length );
+  libspectrum_free( buffer );
+  if( error ) return 1;
 
   if( mdr->filename && strcmp( filename, mdr->filename ) ) {
     libspectrum_free( mdr->filename );
@@ -1302,36 +1337,252 @@ if1_mdr_write( int which, const char *filename )
   return 0;
 }
 
+static fuse_host_operation_result
+check_microdrive_slot( int slot )
+{
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  return slot < 0 || slot >= 8 ? FUSE_HOST_OPERATION_INVALID_ARGUMENT : result;
+}
+
+static fuse_host_operation_result
+check_microdrive_change( int slot )
+{
+  fuse_host_operation_result result = check_microdrive_slot( slot );
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  if( fuse_engine_pending_decision() != FUSE_DECISION_NONE )
+    return FUSE_HOST_OPERATION_BUSY;
+  return if1_available ? result : FUSE_HOST_OPERATION_MEDIA_ERROR;
+}
+
+void
+fuse_microdrive_info_free( fuse_microdrive_info *info )
+{
+  if( !info ) return;
+  libspectrum_free( info->filename );
+  libspectrum_free( info );
+}
+
+fuse_host_operation_result
+fuse_host_copy_microdrive_info( int slot, fuse_microdrive_info **info )
+{
+  const microdrive_t *mdr;
+  fuse_host_operation_result result;
+  if( !info ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  *info = NULL;
+  result = check_microdrive_slot( slot );
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  mdr = &microdrive[slot];
+  *info = libspectrum_new0( fuse_microdrive_info, 1 );
+  (*info )->available = if1_available;
+  (*info )->inserted = mdr->inserted;
+  if( mdr->inserted ) {
+    (*info )->modified = mdr->modified;
+    (*info )->write_protected =
+      libspectrum_microdrive_write_protect( mdr->cartridge );
+    (*info )->filename = utils_safe_strdup( mdr->filename );
+  }
+  return result;
+}
+
+static fuse_host_operation_result
+change_microdrive( int slot, int replace, utils_file *file,
+                   fuse_media_decision_id *request )
+{
+  microdrive_t *mdr = &microdrive[slot];
+  if( mdr->inserted ) {
+    if( mdr->modified ) {
+      *request = fuse_engine_request_decision( FUSE_DECISION_MICRODRIVE );
+      pending_microdrive.slot = slot;
+      pending_microdrive.replace = replace;
+      if( file ) {
+        pending_microdrive.file = *file;
+        utils_file_init( file, NULL );
+      }
+      return FUSE_HOST_OPERATION_NEEDS_DECISION;
+    }
+    if1_mdr_finish_eject( slot );
+  }
+  if( replace && if1_mdr_insert_internal( slot, file ? file->filename : NULL,
+                                          file ) )
+    return FUSE_HOST_OPERATION_MEDIA_ERROR;
+  return FUSE_HOST_OPERATION_OK;
+}
+
+static fuse_host_operation_result
+host_change_microdrive( int slot, int replace, const char *filename,
+                        fuse_media_decision_id *request )
+{
+  fuse_host_operation_result result;
+  utils_file file;
+  if( !request ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  *request = 0;
+  result = check_microdrive_change( slot );
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  fuse_engine_begin_operation();
+  if( filename ) {
+    utils_file_init( &file, filename );
+    result = utils_file_read( &file ) ? FUSE_HOST_OPERATION_MEDIA_ERROR :
+             change_microdrive( slot, replace, &file, request );
+    utils_file_free( &file );
+  } else {
+    result = change_microdrive( slot, replace, NULL, request );
+  }
+  fuse_engine_end_operation();
+  return result;
+}
+
+fuse_host_operation_result
+fuse_host_insert_microdrive( int slot, const char *filename,
+                             fuse_media_decision_id *request )
+{
+  if( !filename || !*filename ) {
+    if( request ) *request = 0;
+    return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  }
+  return host_change_microdrive( slot, 1, filename, request );
+}
+
+fuse_host_operation_result
+fuse_host_new_microdrive( int slot, fuse_media_decision_id *request )
+{
+  return host_change_microdrive( slot, 1, NULL, request );
+}
+
+fuse_host_operation_result
+fuse_host_eject_microdrive( int slot, fuse_media_decision_id *request )
+{
+  return host_change_microdrive( slot, 0, NULL, request );
+}
+
+static int
+save_microdrive_authorized( int slot, const char *filename )
+{
+  int error;
+  fuse_emulation_pause();
+  error = if1_mdr_write( slot, filename );
+  fuse_emulation_unpause();
+  if( !error ) microdrive[slot].modified = 0;
+  return error;
+}
+
+fuse_host_operation_result
+fuse_host_save_microdrive( int slot, const char *filename )
+{
+  fuse_host_operation_result result = check_microdrive_change( slot );
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  if( filename && !*filename ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  if( !microdrive[slot].inserted ||
+      ( !filename && !microdrive[slot].filename ) )
+    return FUSE_HOST_OPERATION_MEDIA_ERROR;
+  fuse_engine_begin_operation();
+  if( save_microdrive_authorized( slot, filename ) )
+    result = FUSE_HOST_OPERATION_MEDIA_ERROR;
+  fuse_engine_end_operation();
+  return result;
+}
+
+fuse_host_operation_result
+fuse_host_answer_microdrive_eject( fuse_media_decision_id id,
+                                   fuse_media_decision_choice choice,
+                                   const char *path )
+{
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  int slot;
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  slot = pending_microdrive.slot;
+  result = fuse_engine_validate_decision( FUSE_DECISION_MICRODRIVE, id, choice,
+                                          path, !microdrive[slot].filename );
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  fuse_engine_begin_operation();
+  if( choice == FUSE_MEDIA_DECISION_CANCEL ) {
+    result = FUSE_HOST_OPERATION_CANCELLED;
+  } else if( !microdrive[slot].inserted ||
+             ( !pending_microdrive.quit && !if1_available ) ) {
+    result = FUSE_HOST_OPERATION_STALE;
+  } else if( choice == FUSE_MEDIA_DECISION_SAVE &&
+             save_microdrive_authorized( slot, path ) ) {
+    result = FUSE_HOST_OPERATION_MEDIA_ERROR;
+  } else {
+    utils_file *file = &pending_microdrive.file;
+    if1_mdr_finish_eject( slot );
+    if( pending_microdrive.replace &&
+        if1_mdr_insert_internal( slot, file->filename, file ) )
+      result = FUSE_HOST_OPERATION_MEDIA_ERROR;
+  }
+  retire_microdrive();
+  fuse_engine_end_operation();
+  return result;
+}
+
+fuse_host_operation_result
+fuse_microdrive_quit_next( fuse_quit_request *request )
+{
+  int slot;
+  fuse_host_operation_result result = FUSE_HOST_OPERATION_OK;
+  fuse_engine_begin_operation();
+  for( slot = 0; slot < 8; slot++ ) {
+    result = change_microdrive( slot, 0, NULL, &request->id );
+    if( result == FUSE_HOST_OPERATION_NEEDS_DECISION ) {
+      pending_microdrive.quit = 1;
+      request->media = FUSE_QUIT_MICRODRIVE;
+      request->slot = slot;
+      request->has_save_target = microdrive[slot].filename != NULL;
+      break;
+    }
+  }
+  fuse_engine_end_operation();
+  return result;
+}
+
+fuse_host_operation_result
+fuse_host_set_microdrive_write_protected( int slot, int write_protected )
+{
+  fuse_host_operation_result result = check_microdrive_change( slot );
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  if( write_protected != 0 && write_protected != 1 )
+    return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  if( !microdrive[slot].inserted ) return FUSE_HOST_OPERATION_MEDIA_ERROR;
+  fuse_engine_begin_operation();
+  if1_mdr_writeprotect( slot, write_protected );
+  fuse_engine_end_operation();
+  return result;
+}
+
 #ifndef O_NONBLOCK
 #define O_NONBLOCK FNDELAY
 #endif
 
-void
+int
 if1_plug( const char *filename, int what )
 {
 #ifdef WIN32
   ui_error( UI_ERROR_ERROR, "Not yet implemented on Win32" );
-  return; 
+  return 1;
 #else
-  int fd = -1;
+  int fd = -1, error = 0;
 
   switch( what ) {
   case 1:
     if( if1_ula.fd_r >= 0 )
       close( if1_ula.fd_r );
     fd = if1_ula.fd_r = open( filename, O_RDWR | O_NONBLOCK );
-    if( fcntl( fd, F_SETFL, O_RDONLY | O_NONBLOCK ) )
+    if( fd >= 0 && fcntl( fd, F_SETFL, O_RDONLY | O_NONBLOCK ) ) {
       ui_error( UI_ERROR_ERROR, "Cannot set O_RDONLY on '%s': %s",
-		filename, strerror( errno ) );
+                filename, strerror( errno ) );
+      error = 1;
+    }
     if1_ula.rs232_buffer = 0x100;		/* buffer is empty */
     break;
   case 2:
     if( if1_ula.fd_t >= 0 )
       close( if1_ula.fd_t );
     fd = if1_ula.fd_t = open( filename, O_RDWR | O_NONBLOCK );
-    if( fcntl( fd, F_SETFL, O_WRONLY | O_NONBLOCK ) )
+    if( fd >= 0 && fcntl( fd, F_SETFL, O_WRONLY | O_NONBLOCK ) ) {
       ui_error( UI_ERROR_ERROR, "Cannot set O_WRONLY on '%s': %s",
-		filename, strerror( errno ) );
+                filename, strerror( errno ) );
+      error = 1;
+    }
     break;
   case 3:
     if( if1_ula.fd_net >= 0 )
@@ -1347,12 +1598,15 @@ if1_plug( const char *filename, int what )
 
   if( fd < 0 ) {
     ui_error( UI_ERROR_ERROR, "Error opening '%s': %s",
-		filename, strerror( errno ) );
-    return;
+              filename, strerror( errno ) );
+    if( what == FUSE_RS232_RX || what == FUSE_RS232_TX )
+      update_menu( UMENU_RS232 );
+    return 1;
   }
 
   if1_ula.s_net_mode = settings_current.raw_s_net ? 0 : 1;
   update_menu( UMENU_RS232 );
+  return error;
 #endif
 }
 
@@ -1382,6 +1636,75 @@ if1_unplug( int what )
 	( if1_ula.fd_t == -1 || if1_ula.fd_r == -1 ) )
     if1_ula.dtr = 0;
   update_menu( UMENU_RS232 );
+}
+
+static int
+rs232_available( void )
+{
+#ifdef WIN32
+  return 0;
+#else
+  return periph_is_active( PERIPH_TYPE_INTERFACE1 );
+#endif
+}
+
+static int
+rs232_endpoint_valid( fuse_rs232_endpoint endpoint )
+{
+  return endpoint == FUSE_RS232_RX || endpoint == FUSE_RS232_TX;
+}
+
+fuse_host_operation_result
+fuse_host_copy_rs232_info( fuse_rs232_endpoint endpoint, fuse_rs232_info *info )
+{
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  if( !info ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  *info = (fuse_rs232_info){ 0 };
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  if( !rs232_endpoint_valid(
+        endpoint ) ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  info->available = rs232_available();
+  info->connected = ( endpoint ==
+                      FUSE_RS232_RX ? if1_ula.fd_r : if1_ula.fd_t ) >= 0;
+  return FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_connect_rs232( fuse_rs232_endpoint endpoint, const char *path )
+{
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  int error;
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  if( !rs232_endpoint_valid( endpoint ) || !path || !*path )
+    return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  if( !rs232_available() ) return FUSE_HOST_OPERATION_MEDIA_ERROR;
+
+  fuse_engine_begin_operation();
+  fuse_emulation_pause();
+  error = if1_plug( path, endpoint );
+  fuse_emulation_unpause();
+  fuse_engine_end_operation();
+  return error ? FUSE_HOST_OPERATION_MEDIA_ERROR : FUSE_HOST_OPERATION_OK;
+}
+
+fuse_host_operation_result
+fuse_host_disconnect_rs232( fuse_rs232_endpoint endpoint )
+{
+  fuse_host_operation_result result = fuse_engine_check_operation();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  if( !rs232_endpoint_valid(
+        endpoint ) ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  /* A retained descriptor may still be disconnected on an inactive machine. */
+  if( !rs232_available() &&
+      ( endpoint == FUSE_RS232_RX ? if1_ula.fd_r : if1_ula.fd_t ) < 0 )
+    return FUSE_HOST_OPERATION_MEDIA_ERROR;
+
+  fuse_engine_begin_operation();
+  fuse_emulation_pause();
+  if1_unplug( endpoint );
+  fuse_emulation_unpause();
+  fuse_engine_end_operation();
+  return FUSE_HOST_OPERATION_OK;
 }
 
 int

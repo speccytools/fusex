@@ -73,7 +73,7 @@ libspectrum_word beta_pc_value;
 
 static wd_fdc *beta_fdc;
 static fdd_t beta_drives[ BETA_NUM_DRIVES ];
-static ui_media_drive_info_t beta_ui_drives[ BETA_NUM_DRIVES ];
+static disk_drive_info_t beta_ui_drives[ BETA_NUM_DRIVES ];
 
 static const periph_port_t beta_ports[] = {
   { 0x00ff, 0x001f, beta_sr_read, beta_cr_write },
@@ -96,6 +96,7 @@ static const char * const event_type_string = "beta128";
 static int page_event, unpage_event;
 
 static void beta_reset( int hard_reset );
+static void beta_motoron( fdd_t *d GCC_UNUSED, int on );
 static void beta_memory_map( void );
 static void beta_enabled_snapshot( libspectrum_snap *snap );
 static void beta_from_snapshot( libspectrum_snap *snap );
@@ -174,6 +175,7 @@ beta_init( void *context )
   beta_fdc->reset_intrq = NULL;
   beta_fdc->set_datarq = NULL;
   beta_fdc->reset_datarq = NULL;
+  beta_fdc->fdd_motoron = &beta_motoron;
 
   module_register( &beta_module_info );
 
@@ -185,7 +187,7 @@ beta_init( void *context )
 
   for( i = 0; i < BETA_NUM_DRIVES; i++ ) {
     beta_ui_drives[ i ].fdd = &beta_drives[ i ];
-    ui_media_drive_register( &beta_ui_drives[ i ] );
+    disk_drive_register( &beta_ui_drives[ i ] );
   }
 
   periph_register_paging_events( event_type_string, &page_event,
@@ -252,6 +254,15 @@ beta_reset( int hard_reset GCC_UNUSED )
   beta_select_drive( 0 );
   machine_current->memory_map();
 
+}
+
+static void
+beta_motoron( fdd_t *d GCC_UNUSED, int on )
+{
+  int i;
+
+  for( i = 0; i < BETA_NUM_DRIVES; i++ )
+    fdd_motoron( &beta_drives[ i ], on );
 }
 
 static void
@@ -391,7 +402,7 @@ beta_disk_insert( beta_drive_number which, const char *filename,
     fuse_abort();
   }
 
-  return ui_media_drive_insert( &beta_ui_drives[ which ], filename, autoload );
+  return disk_drive_insert( &beta_ui_drives[ which ], filename, autoload );
 }
 
 static int
@@ -637,10 +648,10 @@ ui_drive_get_params_d( void )
   return &fdd_params[ option_enumerate_diskoptions_drive_beta128d_type() ];
 }
 
-static ui_media_drive_info_t beta_ui_drives[ BETA_NUM_DRIVES ] = {
+static disk_drive_info_t beta_ui_drives[ BETA_NUM_DRIVES ] = {
   {
     /* .name = */ "Beta Disk A:",
-    /* .controller_index = */ UI_MEDIA_CONTROLLER_BETA,
+    /* .controller_index = */ FUSE_DISK_CONTROLLER_BETA,
     /* .drive_index = */ BETA_DRIVE_A,
     /* .menu_item_parent = */ UI_MENU_ITEM_MEDIA_DISK_BETA,
     /* .menu_item_top = */ UI_MENU_ITEM_INVALID,
@@ -654,7 +665,7 @@ static ui_media_drive_info_t beta_ui_drives[ BETA_NUM_DRIVES ] = {
   },
   {
     /* .name = */ "Beta Disk B:",
-    /* .controller_index = */ UI_MEDIA_CONTROLLER_BETA,
+    /* .controller_index = */ FUSE_DISK_CONTROLLER_BETA,
     /* .drive_index = */ BETA_DRIVE_B,
     /* .menu_item_parent = */ UI_MENU_ITEM_MEDIA_DISK_BETA,
     /* .menu_item_top = */ UI_MENU_ITEM_MEDIA_DISK_BETA_B,
@@ -668,7 +679,7 @@ static ui_media_drive_info_t beta_ui_drives[ BETA_NUM_DRIVES ] = {
   },
   {
     /* .name = */ "Beta Disk C:",
-    /* .controller_index = */ UI_MEDIA_CONTROLLER_BETA,
+    /* .controller_index = */ FUSE_DISK_CONTROLLER_BETA,
     /* .drive_index = */ BETA_DRIVE_C,
     /* .menu_item_parent = */ UI_MENU_ITEM_MEDIA_DISK_BETA,
     /* .menu_item_top = */ UI_MENU_ITEM_MEDIA_DISK_BETA_C,
@@ -682,7 +693,7 @@ static ui_media_drive_info_t beta_ui_drives[ BETA_NUM_DRIVES ] = {
   },
   {
     /* .name = */ "Beta Disk D:",
-    /* .controller_index = */ UI_MEDIA_CONTROLLER_BETA,
+    /* .controller_index = */ FUSE_DISK_CONTROLLER_BETA,
     /* .drive_index = */ BETA_DRIVE_D,
     /* .menu_item_parent = */ UI_MENU_ITEM_MEDIA_DISK_BETA,
     /* .menu_item_top = */ UI_MENU_ITEM_MEDIA_DISK_BETA_D,

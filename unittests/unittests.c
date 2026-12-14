@@ -29,12 +29,14 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include "libspectrum.h"
 
 #include "debugger/debugger.h"
+#include "debugger/debugger_internals.h"
 #include "display.h"
 #include "fuse.h"
 #include "input.h"
@@ -53,6 +55,8 @@
 #include "peripherals/disk/disciple.h"
 #include "peripherals/disk/opus.h"
 #include "peripherals/disk/plusd.h"
+#include "peripherals/disk/upd_fdc.h"
+#include "peripherals/disk/wd_fdc.h"
 #include "peripherals/dck.h"
 #include "peripherals/ide/divide.h"
 #include "peripherals/ide/divmmc.h"
@@ -80,12 +84,14 @@
 #include "sound/ula_filter.h"
 #include "snapshot.h"
 #include "tape.h"
+#include "ui/ui.h"
 #include "bitmap.h"
 #include "rectangle.h"
 #include "compat.h"
 #include "event.h"
 #include "rzx.h"
 #include "spectrum.h"
+#include "machines/specplus3.h"
 #include "screenshot.h"
 #include "ui/scaler/scaler.h"
 #include "helpers.h"
@@ -907,6 +913,359 @@ ay_tail_write_survives_frame_boundary_test( void )
   if( machine_select( old_machine ) ) r++;
 
   if( r ) printf( "ay_tail_write_survives_frame_boundary_test failed\n" );
+  return r;
+}
+
+/* Bounded observer-cost comparison, not an end-to-end FPS benchmark. The
+   disabled leg still includes the new cheap guards, so does not measure their
+   cost against the historical binary. Both legs execute identical memory
+   cycles in the border with identical wait states. */
+static int
+retained_bus_benchmark( void )
+{
+  libspectrum_machine saved = machine_current->machine;
+  clock_t begin;
+  double seconds[2];
+  int enabled, batch, i;
+  if( !getenv( "FUSE_TEST_FLOATING_BENCH" ) ) return 0;
+  if( machine_select( LIBSPECTRUM_MACHINE_PLUS3 ) ) return 1;
+  for( enabled = 0; enabled < 2; enabled++ ) {
+    begin = clock();
+    for( batch = 0; batch < 1000; batch++ ) {
+      specplus3_bus_invalidate(); tstates = 0; specplus3_bus_rebase();
+      if( !enabled ) specplus3_bus_invalidate();
+      for( i = 0; i < 2000; i++ ) {
+        readbyte( 0x4100 );
+        writebyte( 0x4100, i );
+      }
+    }
+    seconds[enabled] = (double)( clock() - begin ) / CLOCKS_PER_SEC;
+  }
+  printf( "Retained bus: 2000000 read/write pairs: disabled %.6fs, "
+          "enabled %.6fs (CPU time)\n", seconds[0], seconds[1] );
+  return machine_select( saved );
+}
+
+/* Independent published fetch vectors; these are provisional software
+   timing expectations, not newly captured physical measurements. */
+static int
+retained_bus_test( void )
+{
+  static const libspectrum_machine models[] = {
+    LIBSPECTRUM_MACHINE_PLUS2A, LIBSPECTRUM_MACHINE_PLUS3,
+    LIBSPECTRUM_MACHINE_PLUS3E
+  };
+  static const libspectrum_word ports[] = {
+    0x0001, 0x0005, 0x0ffd, 0x0003, 0x0fff, 0x1001,
+    0x1ffd, 0x7ffd, 0xfffd
+  };
+  static const libspectrum_byte vector[] = { 3, 0x45, 5, 0x47,
+                                             0x47, 0x47, 0x47, 0x47 };
+  static const struct {
+    libspectrum_byte code[4];
+    libspectrum_byte result;
+    int cycles;
+  } instructions[] = {
+    { { 0xcb, 0x00, 0, 0 }, 0x01, 8 }, /* RLC B */
+    { { 0xed, 0x44, 0, 0 }, 0x45, 8 }, /* NEG */
+    { { 0xdd, 0x00, 0, 0 }, 0x01, 8 }, /* DD NOP */
+    { { 0xfd, 0x00, 0, 0 }, 0x01, 8 }, /* FD NOP */
+    { { 0xdd, 0xcb, 1, 0x46 }, 0x47, 20 }, /* BIT 0,(IX+1), fast data */
+    { { 0xfd, 0xcb, 1, 0x46 }, 0x47, 20 }, /* BIT 0,(IY+1), fast data */
+    { { 0x20, 0x12, 0, 0 }, 0x13, 7 }, /* JR NZ, not taken */
+    { { 0x10, 0x14, 0, 0 }, 0x15, 8 }, /* DJNZ, terminating */
+    { { 0x76, 0, 0, 0 }, 0x77, 4 } /* HALT */
+  };
+  libspectrum_machine saved = machine_current->machine;
+  int late = settings_current.late_timings;
+  int r = 0, m, i, page, phase, y, mode;
+  libspectrum_snap *snap;
+  libspectrum_dword first, start, expected, length;
+  libspectrum_byte value;
+  memory_page mapping;
+
+#define BUS_CHECK(test) do { if( !(test) ) { \
+  printf( "retained_bus_test line %d model %d time %u\n", \
+          __LINE__, models[m], tstates ); r++; } } while(0)
+
+  for( m = 0; m < 3; m++ ) {
+    for( mode = 0; mode < 2; mode++ ) {
+      settings_current.late_timings = mode;
+      if( machine_select( models[m] ) ) { r++; continue; }
+      BUS_CHECK( machine_current->unattached_port_for_port ==
+                 specplus3_unattached_port );
+      first = machine_current->line_times[ DISPLAY_BORDER_HEIGHT ] +
+              DISPLAY_BORDER_WIDTH_COLS * 4 + 2;
+      BUS_CHECK( first == 14367 + mode );
+      length = machine_current->timings.tstates_per_frame;
+      for( page = 5; page <= 7; page += 2 ) {
+        specplus3_bus_invalidate();
+        tstates = 0;
+        memset( RAM[page], 0, 0x4000 );
+        RAM[page][0] = 2; RAM[page][1] = 4;
+        RAM[page][0x1800] = 0x44; RAM[page][0x1801] = 0x46;
+        RAM[page][0x1802] = 0x22;
+        writeport_internal( 0x7ffd, page == 7 ? 8 : 0 );
+        specplus3_bus_rebase();
+        for( i = 0; i < 8; i++ ) {
+          tstates = first + i;
+          BUS_CHECK( specplus3_unattached_port( 1 ) == vector[i] );
+          BUS_CHECK( specplus3_unattached_port( 1 ) == vector[i] );
+        }
+        /* A rebase exactly on a fetch slot must seed FF, not replay that
+           slot. The next slot must still be observed (cached or not). */
+        specplus3_bus_invalidate(); tstates = first; specplus3_bus_rebase();
+        BUS_CHECK( specplus3_unattached_port( 1 ) == 0xff );
+        tstates++;
+        BUS_CHECK( specplus3_unattached_port( 1 ) == 0x45 );
+        /* A CPU override consumes prior video without latching a discarded
+           byte. Exercise a conservative cache bound with incremental queries
+           and a direct jump to a later attribute fetch. */
+        for( phase = 0; phase < 2; phase++ ) {
+          specplus3_bus_invalidate(); tstates = first - 1;
+          specplus3_bus_rebase();
+          tstates = first + 4;
+          specplus3_bus_memory_write( &memory_map_write[
+            0x4100 >> MEMORY_PAGE_SIZE_LOGARITHM ], tstates, 0x24 );
+          BUS_CHECK( specplus3_unattached_port( 1 ) == 0x25 );
+          if( !phase ) {
+            tstates = first + 5;
+            BUS_CHECK( specplus3_unattached_port( 1 ) == 0x25 );
+            tstates = first + 8;
+            BUS_CHECK( specplus3_unattached_port( 1 ) == 1 );
+          } else {
+            tstates = first + 9;
+            BUS_CHECK( specplus3_unattached_port( 1 ) == 0x23 );
+          }
+        }
+        /* Host-edit history is outside the bus contract: make no observation
+           spanning the edit. A subsequent real transfer restores a defined
+           result, without a synthetic transfer or host-write notification. */
+        specplus3_bus_invalidate(); tstates = 0; specplus3_bus_rebase();
+        tstates = first + 5;
+        RAM[page][0x1801] = 0x22;
+        writebyte( 0x7a00, 0x34 );
+        BUS_CHECK( specplus3_unattached_port( 1 ) == 0x35 );
+        tstates = first + 128;
+        BUS_CHECK( specplus3_unattached_port( 1 ) == 1 );
+      }
+
+      /* Full display schedule with an independent per-slot expectation,
+         including idle slots and both horizontal/vertical borders. */
+      specplus3_bus_invalidate(); tstates = 0;
+      writeport_internal( 0x7ffd, 0 );
+      for( y = 0; y < DISPLAY_HEIGHT; y++ ) {
+        for( i = 0; i < 32; i++ ) {
+          RAM[5][display_line_start[y] + i] = 2 * i;
+          RAM[5][display_attr_start[y] + i] = 0x80 + 2 * i;
+        }
+      }
+      specplus3_bus_rebase();
+      value = 0xff;
+      for( y = 0; y < DISPLAY_HEIGHT; y++ ) {
+        for( phase = 0; phase < machine_current->timings.tstates_per_line;
+             phase++ ) {
+          tstates = first + y * machine_current->timings.tstates_per_line + phase;
+          if( phase < 128 && ( phase & 7 ) < 4 ) {
+            i = 2 * ( phase / 8 ) + ( phase & 3 ) / 2;
+            value = ( ( phase & 1 ) ? 0x80 : 0 ) + 2 * i + 1;
+          }
+          BUS_CHECK( specplus3_unattached_port( 1 ) == value );
+        }
+      }
+      tstates = length - 1;
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0xbf );
+      /* Jumping directly to the border must equal incremental replay. */
+      specplus3_bus_invalidate(); tstates = 0; specplus3_bus_rebase();
+      tstates = length - 1;
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0xbf );
+      tstates = length + first;
+      specplus3_bus_frame( length, tstates ); tstates -= length;
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 1 );
+
+      /* Source switching itself is not a transfer. At the next fetch the
+         new source wins, including a switch exactly on that slot. */
+      specplus3_bus_invalidate(); tstates = 0; specplus3_bus_rebase();
+      RAM[7][0x1800] = 0x62;
+      tstates = first;
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 1 );
+      tstates = first + 1;
+      writeport_internal( 0x7ffd, 8 );
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0x63 );
+      tstates = first + 4;
+      writebyte( 0x4100, 0x34 );
+      writeport_internal( 0x7ffd, 0 );
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0x35 );
+
+      /* Border CPU writes, physical mapping qualification and port decode. */
+      specplus3_bus_invalidate(); tstates = 0; specplus3_bus_rebase();
+      writebyte( 0x4100, 0x54 );
+      for( i = 0; i < 9; i++ )
+        BUS_CHECK( specplus3_unattached_port( ports[i] ) ==
+                   ( i < 3 ? 0x55 : 0xff ) );
+      value = readbyte_internal( 0x4000 );
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0x55 );
+      (void)value;
+      writebyte_internal( 0x4100, 0x22 );
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0x55 );
+      writebyte( 0x4100, 0x22 ); /* Unchanged storage still drives the bus. */
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0x23 );
+      mapping = memory_map_read[ 0x4100 >> MEMORY_PAGE_SIZE_LOGARITHM ];
+      mapping.source = memory_source_dock;
+      specplus3_bus_memory_write( &mapping, tstates, 0xaa );
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0x23 );
+      readbyte( 0x4100 );
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0x23 );
+      writebyte( 0x8000, 0xaa );
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0x23 );
+      writebyte( 0x4100, 0 );
+      BUS_CHECK( readport_internal( 1 ) == 1 );
+      writeport_internal( 0x7ffd, 0x20 );
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0xff );
+      writeport_internal( 0x7ffd, 0 );
+      BUS_CHECK( machine_current->ram.locked );
+      machine_reset( 0 );
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0xff );
+
+      /* Real INC (HL): published 55h -> retained write 56h -> output 57h.
+         Execute just one instruction from uncontended RAM. */
+      specplus3_bus_invalidate(); tstates = 0; specplus3_bus_rebase();
+      writebyte_internal( 0x9000, 0x34 );
+      writebyte_internal( 0x4100, 0x55 );
+      PC = 0x9000; HL = 0x4100; z80.halted = IFF1 = IFF2 = 0;
+      event_next_event = 1;
+      z80_do_opcodes();
+      BUS_CHECK( PC == 0x9001 && tstates == 11 );
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0x57 );
+      /* M1 C9h from slow RAM, return stack on fast RAM. */
+      writebyte_internal( 0x4100, 0xc9 );
+      SP = 0xa000; writebyte_internal( SP, 0 );
+      writebyte_internal( SP + 1, 0x90 ); PC = 0x4100;
+      event_next_event = tstates + 1;
+      z80_do_opcodes();
+      BUS_CHECK( PC == 0x9000 );
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0xc9 );
+
+      for( i = 0; i < sizeof(instructions) / sizeof(instructions[0]); i++ ) {
+        specplus3_bus_invalidate(); tstates = 0; specplus3_bus_rebase();
+        for( phase = 0; phase < 4; phase++ )
+          writebyte_internal( 0x4200 + phase, instructions[i].code[phase] );
+        PC = 0x4200; IX = IY = 0x9000; BC = 0x0100; F = FLAG_Z;
+        z80.halted = IFF1 = IFF2 = 0;
+        event_next_event = 1;
+        z80_do_opcodes();
+        BUS_CHECK( tstates == instructions[i].cycles );
+        BUS_CHECK( specplus3_unattached_port( 1 ) == instructions[i].result );
+      }
+      /* HALT repeats the M1 transfer; stack writes use the timed path. */
+      writebyte_internal( 0x4200, 0x54 );
+      event_next_event = tstates + 1;
+      z80_do_opcodes();
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0x55 );
+      z80.halted = 0; PC = 0x9000; HL = 0x55aa; SP = 0x4300;
+      writebyte_internal( PC, 0xe5 ); /* PUSH HL */
+      event_next_event = tstates + 1;
+      z80_do_opcodes();
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0xab );
+
+      /* IM2 vector reads drive slow RAM; the interrupt acknowledge and
+         stack on fast RAM must not supply a fabricated ASIC transfer. */
+      writebyte_internal( 0x41ff, 0xcd );
+      writebyte_internal( 0x4200, 0xaa );
+      I = 0x41; IM = 2; IFF1 = IFF2 = 1;
+      PC = 0x9000; SP = 0xa000; z80.interrupts_enabled_at = -1;
+      BUS_CHECK( z80_interrupt() != 0 );
+      BUS_CHECK( PC == 0xaacd );
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0xab );
+
+      /* All-RAM mappings prove physical page selection at every virtual
+         quadrant; no-MREQ internal cycles and host peeks do not latch. */
+      writeport_internal( 0x1ffd, 3 );
+      for( page = 4; page < 8; page++ ) {
+        start = ( page - 4 ) * 0x4000 + 0x100;
+        writebyte_internal( start, 0x20 + page );
+        readbyte( start );
+        BUS_CHECK( specplus3_unattached_port( 1 ) == ( ( 0x20 + page ) | 1 ) );
+        writebyte( start, 0x40 + page );
+        contend_read_no_mreq( start, 1 );
+        BUS_CHECK( specplus3_unattached_port( 1 ) == ( ( 0x40 + page ) | 1 ) );
+      }
+      value = specplus3_unattached_port( 1 );
+      writeport_internal( 0x1ffd, 1 ); /* Physical pages 0–3, all fast. */
+      for( page = 0; page < 4; page++ ) {
+        start = page * 0x4000 + 0x100;
+        writebyte( start, 0xaa );
+        readbyte( start );
+        BUS_CHECK( specplus3_unattached_port( 1 ) == value );
+      }
+      writeport_internal( 0x1ffd, 0 );
+      /* Snapshot restore and explicit clock rebase discard hidden state,
+         never reconstructing history from the newly restored RAM image. */
+      snap = libspectrum_snap_alloc();
+      BUS_CHECK( snapshot_copy_to( snap ) == 0 );
+      writebyte( 0x4100, 0x12 );
+      BUS_CHECK( snapshot_copy_from( snap ) == 0 );
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0xff );
+      libspectrum_snap_free( snap );
+      specplus3_bus_invalidate(); tstates = 0; specplus3_bus_rebase();
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0xff );
+
+      debugger_system_variable_set( "ula", "tstates", 100 );
+      writebyte( 0x4100, 0x12 );
+      debugger_system_variable_set( "ula", "tstates", 0 );
+      BUS_CHECK( tstates == 0 );
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0xff );
+
+      if( !mode ) {
+        const char *recording = "/tmp/fuse-a0ee-lifecycle.rzx";
+        BUS_CHECK( rzx_start_recording( recording, 1 ) == 0 );
+        PC = 0x9000; writebyte_internal( PC, 0 );
+        z80.halted = IFF1 = IFF2 = 0;
+        event_next_event = tstates + 1;
+        z80_do_opcodes();
+        BUS_CHECK( rzx_frame() == 0 );
+        BUS_CHECK( rzx_stop_recording() == 0 );
+        BUS_CHECK( rzx_start_playback( recording, 1 ) == 0 );
+        BUS_CHECK( rzx_playback && !specplus3_bus_active );
+        BUS_CHECK( specplus3_unattached_port( 1 ) == 0xff );
+        BUS_CHECK( rzx_stop_playback( 1 ) == 0 );
+        BUS_CHECK( !rzx_playback && specplus3_bus_active );
+        BUS_CHECK( specplus3_unattached_port( 1 ) == 0xff );
+        unlink( recording );
+      }
+
+      /* Exhaust the real contention phases: memory samples must not land
+         in an ASIC fetch slot; observation must add no CPU wait states. */
+      for( y = 0; y < DISPLAY_HEIGHT; y++ ) {
+        for( phase = 0; phase < 128; phase++ ) {
+          specplus3_bus_invalidate();
+          start = first - 6 + y * machine_current->timings.tstates_per_line + phase;
+          tstates = start; specplus3_bus_rebase();
+          expected = start + ula_contention[start] + 3;
+          readbyte( 0x4100 );
+          BUS_CHECK( tstates == expected );
+          i = (int)tstates - (int)first -
+              y * machine_current->timings.tstates_per_line;
+          BUS_CHECK( i < 0 || i >= 128 || ( i & 7 ) >= 4 );
+        }
+      }
+      /* Retention across frame wrap and overshoot, not a reset. */
+      specplus3_bus_invalidate(); tstates = length - 10; specplus3_bus_rebase();
+      writebyte( 0x4100, 0x32 );
+      tstates = length + 4;
+      specplus3_bus_frame( length, tstates ); tstates -= length;
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0x33 );
+      specplus3_bus_invalidate();
+      BUS_CHECK( specplus3_unattached_port( 1 ) == 0xff );
+    }
+  }
+  settings_current.late_timings = late;
+  if( machine_select( LIBSPECTRUM_MACHINE_48 ) ) r++;
+  else {
+    if( machine_current->unattached_port_for_port || specplus3_bus_active ) r++;
+  }
+  if( machine_select( saved ) ) r++;
+#undef BUS_CHECK
   return r;
 }
 
@@ -1748,6 +2107,25 @@ keyboard_shifted_arrows_release_all_test( void )
 
   keyboard_release_all();
   settings_current.keyboard_arrows_shifted = old_shifted;
+  return 0;
+}
+
+static int
+utils_read_le16_test( void )
+{
+  libspectrum_word aligned[2];
+  libspectrum_byte *bytes = (libspectrum_byte *) aligned;
+  unsigned value;
+
+  /* Check every value, both at an aligned address and one byte beyond it. */
+  for( value = 0; value < 65536; value++ ) {
+    bytes[0] = value & 0xff;
+    bytes[1] = value >> 8;
+    TEST_ASSERT( utils_read_le16( bytes ) == value );
+    bytes[1] = value & 0xff;
+    bytes[2] = value >> 8;
+    TEST_ASSERT( utils_read_le16( bytes + 1 ) == value );
+  }
   return 0;
 }
 
@@ -2784,28 +3162,29 @@ scaler_for_size_test( void )
   return r;
 }
 
-static compat_file_vtable_t utils_file_previous_vtable;
+static compat_file_test_hooks utils_file_previous_vtable;
 static const char *utils_file_test_path;
 static int utils_file_open_count;
 static int utils_file_read_count;
 static int utils_file_total_open_count;
 static int utils_file_total_read_count;
+static int utils_file_test_current;
 
 static compat_fd
 utils_file_test_open( const char *path, int write )
 {
   utils_file_total_open_count++;
-  if( !strcmp( path, utils_file_test_path ) ) utils_file_open_count++;
+  utils_file_test_current = !strcmp( path, utils_file_test_path );
+  if( utils_file_test_current ) utils_file_open_count++;
   return utils_file_previous_vtable.open( path, write );
 }
 
 static int
-utils_file_test_read( compat_fd fd, utils_file *file )
+utils_file_test_read( compat_fd fd, unsigned char *buffer, size_t length, size_t *got )
 {
   utils_file_total_read_count++;
-  if( file->filename && !strcmp( file->filename, utils_file_test_path ) )
-    utils_file_read_count++;
-  return utils_file_previous_vtable.read( fd, file );
+  if( utils_file_test_current ) utils_file_read_count++;
+  return utils_file_previous_vtable.read( fd, buffer, length, got );
 }
 
 static compat_fd
@@ -2817,18 +3196,18 @@ utils_file_test_open_failure( const char *path GCC_UNUSED, int write GCC_UNUSED 
 static int
 utils_file_read_failure_test( void )
 {
-  compat_file_vtable_t vtable;
+  compat_file_test_hooks vtable;
   utils_file file;
   int r = 0;
 
-  compat_file_get_vtable( &utils_file_previous_vtable );
+  compat_file_test_get_hooks( &utils_file_previous_vtable );
   vtable = utils_file_previous_vtable;
   vtable.open = utils_file_test_open_failure;
-  compat_file_set_vtable( &vtable );
+  compat_file_test_set_hooks( &vtable );
   utils_file_init( &file, "missing" );
   if( !utils_file_read( &file ) || file.buffer || file.length ) r++;
   utils_file_free( &file );
-  compat_file_set_vtable( &utils_file_previous_vtable );
+  compat_file_test_set_hooks( &utils_file_previous_vtable );
   if( r ) printf( "utils_file_read_failure_test failed\n" );
   return r;
 }
@@ -2947,7 +3326,7 @@ static int
 utils_file_lifecycle_test( void )
 {
   char filename[] = "/tmp/fuse-utils-file-XXXXXX";
-  compat_file_vtable_t vtable;
+  compat_file_test_hooks vtable;
   utils_file file;
   unsigned char data[] = { 0x01, 0x00, 0x00 };
   int fd, r = 0;
@@ -2961,14 +3340,14 @@ utils_file_lifecycle_test( void )
   }
   close( fd );
 
-  compat_file_get_vtable( &utils_file_previous_vtable );
+  compat_file_test_get_hooks( &utils_file_previous_vtable );
   vtable = utils_file_previous_vtable;
   vtable.open = utils_file_test_open;
   vtable.read = utils_file_test_read;
   utils_file_test_path = filename;
   utils_file_open_count = utils_file_read_count = 0;
   utils_file_total_open_count = utils_file_total_read_count = 0;
-  compat_file_set_vtable( &vtable );
+  compat_file_test_set_hooks( &vtable );
 
   utils_file_init( &file, filename );
   if( utils_file_identify( &file ) || utils_file_identify( &file ) ||
@@ -2979,7 +3358,7 @@ utils_file_lifecycle_test( void )
       file.type != LIBSPECTRUM_ID_UNKNOWN ||
       file.file_class != LIBSPECTRUM_CLASS_UNKNOWN ) r++;
 
-  compat_file_set_vtable( &utils_file_previous_vtable );
+  compat_file_test_set_hooks( &utils_file_previous_vtable );
   unlink( filename );
   if( r ) printf( "utils_file_lifecycle_test failed\n" );
   return r;
@@ -2990,7 +3369,7 @@ utils_file_harddisk_identify_test( void )
 {
   char temporary_path[] = "/tmp/fuse-utils-hdf-XXXXXX";
   char filename[ PATH_MAX ];
-  compat_file_vtable_t vtable;
+  compat_file_test_hooks vtable;
   utils_file file;
   unsigned char header[ 128 ] = "RS-IDE\x1a";
   int fd, r = 0;
@@ -3006,13 +3385,13 @@ utils_file_harddisk_identify_test( void )
     return 1;
   }
 
-  compat_file_get_vtable( &utils_file_previous_vtable );
+  compat_file_test_get_hooks( &utils_file_previous_vtable );
   vtable = utils_file_previous_vtable;
   vtable.open = utils_file_test_open;
   vtable.read = utils_file_test_read;
   utils_file_test_path = filename;
   utils_file_open_count = utils_file_read_count = 0;
-  compat_file_set_vtable( &vtable );
+  compat_file_test_set_hooks( &vtable );
 
   utils_file_init( &file, filename );
   if( utils_file_identify( &file ) ||
@@ -3020,7 +3399,7 @@ utils_file_harddisk_identify_test( void )
       utils_file_open_count != 1 || utils_file_read_count != 1 ) r++;
 
   utils_file_free( &file );
-  compat_file_set_vtable( &utils_file_previous_vtable );
+  compat_file_test_set_hooks( &utils_file_previous_vtable );
   unlink( filename );
   if( r ) printf( "utils_file_harddisk_identify_test failed\n" );
   return r;
@@ -3029,19 +3408,19 @@ utils_file_harddisk_identify_test( void )
 static int
 utils_open_loaded_file_test( void )
 {
-  compat_file_vtable_t vtable;
+  compat_file_test_hooks vtable;
   utils_file file;
   static const unsigned char tap[] = { 0x01, 0x00, 0x00 };
   const char *filename = "already-loaded.tap";
   int r = 0;
 
-  compat_file_get_vtable( &utils_file_previous_vtable );
+  compat_file_test_get_hooks( &utils_file_previous_vtable );
   vtable = utils_file_previous_vtable;
   vtable.open = utils_file_test_open;
   vtable.read = utils_file_test_read;
   utils_file_test_path = filename;
   utils_file_open_count = utils_file_read_count = 0;
-  compat_file_set_vtable( &vtable );
+  compat_file_test_set_hooks( &vtable );
 
   utils_file_init( &file, filename );
   file.buffer = libspectrum_new( unsigned char, sizeof( tap ) );
@@ -3054,8 +3433,8 @@ utils_open_loaded_file_test( void )
       utils_file_open_count || utils_file_read_count ) r++;
 
   utils_file_free( &file );
-  tape_close();
-  compat_file_set_vtable( &utils_file_previous_vtable );
+  ui_tape_close();
+  compat_file_test_set_hooks( &utils_file_previous_vtable );
   if( r ) printf( "utils_open_loaded_file_test failed\n" );
   return r;
 }
@@ -3063,20 +3442,20 @@ utils_open_loaded_file_test( void )
 static int
 utils_open_loaded_if2_test( void )
 {
-  compat_file_vtable_t vtable;
+  compat_file_test_hooks vtable;
   utils_file file;
   libspectrum_machine old_machine = machine_current->machine;
   int old_interface2 = settings_current.interface2;
   const char *filename = "already-loaded.rom";
   int r = 0;
 
-  compat_file_get_vtable( &utils_file_previous_vtable );
+  compat_file_test_get_hooks( &utils_file_previous_vtable );
   vtable = utils_file_previous_vtable;
   vtable.open = utils_file_test_open;
   vtable.read = utils_file_test_read;
   utils_file_test_path = filename;
   utils_file_open_count = utils_file_read_count = 0;
-  compat_file_set_vtable( &vtable );
+  compat_file_test_set_hooks( &vtable );
 
   utils_file_init( &file, filename );
   file.length = 0x4000;
@@ -3091,7 +3470,7 @@ utils_open_loaded_if2_test( void )
   settings_current.interface2 = old_interface2;
   if( machine_select( old_machine ) ) r++;
   periph_update();
-  compat_file_set_vtable( &utils_file_previous_vtable );
+  compat_file_test_set_hooks( &utils_file_previous_vtable );
   utils_file_free( &file );
   if( r ) printf( "utils_open_loaded_if2_test failed\n" );
   return r;
@@ -3100,19 +3479,19 @@ utils_open_loaded_if2_test( void )
 static int
 utils_open_loaded_dck_test( void )
 {
-  compat_file_vtable_t vtable;
+  compat_file_test_hooks vtable;
   utils_file file;
   libspectrum_machine old_machine = machine_current->machine;
   const char *filename = "already-loaded.dck";
   int r = 0;
 
-  compat_file_get_vtable( &utils_file_previous_vtable );
+  compat_file_test_get_hooks( &utils_file_previous_vtable );
   vtable = utils_file_previous_vtable;
   vtable.open = utils_file_test_open;
   vtable.read = utils_file_test_read;
   utils_file_test_path = filename;
   utils_file_open_count = utils_file_read_count = 0;
-  compat_file_set_vtable( &vtable );
+  compat_file_test_set_hooks( &vtable );
 
   utils_file_init( &file, filename );
   file.length = 9; /* A valid DCK block: Dock bank with eight empty pages. */
@@ -3124,7 +3503,7 @@ utils_open_loaded_dck_test( void )
 
   dck_eject();
   if( machine_select( old_machine ) ) r++;
-  compat_file_set_vtable( &utils_file_previous_vtable );
+  compat_file_test_set_hooks( &utils_file_previous_vtable );
   utils_file_free( &file );
   if( r ) printf( "utils_open_loaded_dck_test failed\n" );
   return r;
@@ -3702,7 +4081,7 @@ dck_home_rom_ram_slots_test( void )
 static int
 utils_open_loaded_microdrive_test( void )
 {
-  compat_file_vtable_t vtable;
+  compat_file_test_hooks vtable;
   utils_file file;
   const char *srcdir;
   char *filename;
@@ -3721,41 +4100,206 @@ utils_open_loaded_microdrive_test( void )
     return 1;
   }
 
-  compat_file_get_vtable( &utils_file_previous_vtable );
+  compat_file_test_get_hooks( &utils_file_previous_vtable );
   vtable = utils_file_previous_vtable;
   vtable.open = utils_file_test_open;
   vtable.read = utils_file_test_read;
   utils_file_test_path = filename;
   utils_file_open_count = utils_file_read_count = 0;
-  compat_file_set_vtable( &vtable );
+  compat_file_test_set_hooks( &vtable );
 
   if( if1_mdr_insert_loaded( -1, &file ) ||
       utils_file_open_count || utils_file_read_count ) r++;
 
   if1_mdr_eject( 0 );
-  compat_file_set_vtable( &utils_file_previous_vtable );
+  compat_file_test_set_hooks( &utils_file_previous_vtable );
   utils_file_free( &file );
   libspectrum_free( filename );
   if( r ) printf( "utils_open_loaded_microdrive_test failed\n" );
   return r;
 }
 
+/* Inspect only events owned by the test drive, without disturbing the
+   emulator's other controllers. */
+typedef struct fdd_test_events {
+  void *drive;
+  int index_count;
+  int controller_count;
+  int cleanup;
+} fdd_test_events;
+
+static void
+fdd_test_event( gpointer data, gpointer user_data )
+{
+  event_t *event = data;
+  fdd_test_events *test = user_data;
+
+  if( event->user_data != test->drive ) return;
+  if( !strcmp( event_name( event->type ), "FDD index" ) )
+    test->index_count++;
+  if( !strcmp( event_name( event->type ), "WD FDC event" ) )
+    test->controller_count++;
+  if( test->cleanup )
+    event_remove_type_user_data( event->type, test->drive );
+}
+
+static int
+fdd_motor_media_test( void )
+{
+  fdd_t d;
+  fdd_test_events events;
+  wd_fdc *f, *other;
+  int r = 0;
+
+  memset( &d, 0, sizeof( d ) );
+  fdd_init( &d, FDD_SHUGART, NULL, 0 );
+  events.drive = &d;
+  events.index_count = events.controller_count = events.cleanup = 0;
+
+  fdd_motoron( &d, 1 );
+  if( !d.motoron || d.ready ) r++;
+  fdd_motoron( &d, 1 );
+  if( !d.motoron || d.ready ) r++;
+
+  if( disk_new( &d.disk, 2, 80, DISK_DENS_AUTO, DISK_UDI ) != DISK_OK ) {
+    r++;
+  } else {
+    if( fdd_load( &d, 0 ) != FDD_OK || !d.ready ) r++;
+    event_foreach( fdd_test_event, &events );
+    if( events.index_count != 1 ) r++;
+
+    /* Replace media before its first pending index pulse fires. */
+    fdd_unload( &d );
+    if( !d.motoron || d.ready ) r++;
+    if( fdd_load( &d, 0 ) != FDD_OK ) r++;
+    events.index_count = 0;
+    event_foreach( fdd_test_event, &events );
+    if( events.index_count != 1 ) r++;
+    fdd_motoron( &d, 0 );
+    fdd_motoron( &d, 1 );
+    events.index_count = 0;
+    event_foreach( fdd_test_event, &events );
+    if( events.index_count != 1 ) r++;
+    fdd_unload( &d );
+    disk_close( &d.disk );
+  }
+
+  /* Reset must turn off an empty drive too. */
+  f = wd_fdc_alloc_fdc( WD1770, 0, 0 );
+  f->current_drive = &d;
+  other = wd_fdc_alloc_fdc( WD1770, 0, 0 );
+  other->current_drive = &d;
+  wd_fdc_cr_write( other, 0 );
+  wd_fdc_master_reset( f );
+  if( d.motoron || d.ready ) r++;
+  events.drive = other;
+  event_foreach( fdd_test_event, &events );
+  if( events.controller_count != 1 ) r++;
+  wd_fdc_master_reset( other );
+  libspectrum_free( other );
+  libspectrum_free( f );
+  events.drive = &d;
+
+  /* Motor-off schedules a delayed ready update; never leave a stack pointer
+     in the event queue after this test returns. */
+  events.cleanup = 1;
+  event_foreach( fdd_test_event, &events );
+  if( r ) printf( "fdd_motor_media_test failed: %d\n", r );
+  return r;
+}
+
+/* The +3 uses a uPD765, but its 1FFD motor output reaches the same FDD
+   mechanics as the WD interfaces. Exercise the real port decoding too. */
+static int
+specplus3_motor_media_test( void )
+{
+  libspectrum_machine saved_machine = machine_current->machine;
+  fdd_t *drives[ SPECPLUS3_NUM_DRIVES ];
+  fdd_test_events events;
+  int allocated[ SPECPLUS3_NUM_DRIVES ] = { 0, 0 };
+  int i, r = 0;
+
+  if( machine_select( LIBSPECTRUM_MACHINE_PLUS3 ) ) return 1;
+  memset( &events, 0, sizeof( events ) );
+  for( i = 0; i < SPECPLUS3_NUM_DRIVES; i++ )
+    drives[ i ] = specplus3_get_fdd( i );
+
+  /* Enable an empty external drive B regardless of the user's geometry
+     setting. Machine selection below restores the configured geometry. */
+  for( i = 0; i < SPECPLUS3_NUM_DRIVES; i++ ) {
+    if( drives[ i ]->loaded ) {
+      r++;
+      goto cleanup;
+    }
+  }
+  fdd_init( drives[ 1 ], FDD_SHUGART, NULL, 0 );
+
+  writeport_internal( 0x1ffd, 0x08 );
+  for( i = 0; i < SPECPLUS3_NUM_DRIVES; i++ )
+    if( !drives[ i ]->motoron || drives[ i ]->ready ) r++;
+
+  for( i = 0; i < SPECPLUS3_NUM_DRIVES; i++ ) {
+    fdd_t *d = drives[ i ];
+    events.drive = d;
+    if( disk_new( &d->disk, 1, 40, DISK_DENS_AUTO, DISK_UDI ) != DISK_OK ) {
+      r++;
+      goto cleanup;
+    }
+    allocated[ i ] = 1;
+    if( fdd_load( d, 0 ) != FDD_OK || !d->motoron || !d->ready ) r++;
+    events.index_count = 0;
+    event_foreach( fdd_test_event, &events );
+    if( events.index_count != 1 ) r++;
+
+    fdd_unload( d );
+    events.index_count = 0;
+    event_foreach( fdd_test_event, &events );
+    if( !d->motoron || d->ready || events.index_count ) r++;
+
+    /* Reinsert before a pending pulse could fire, then toggle the motor
+       line without advancing time. Neither should duplicate index events. */
+    if( fdd_load( d, 0 ) != FDD_OK ) r++;
+    writeport_internal( 0x1ffd, 0 );
+    if( drives[ 0 ]->motoron || drives[ 1 ]->motoron ) r++;
+    writeport_internal( 0x1ffd, 0x08 );
+    if( !drives[ 0 ]->motoron || !drives[ 1 ]->motoron ) r++;
+    events.index_count = 0;
+    event_foreach( fdd_test_event, &events );
+    if( events.index_count != 1 ) r++;
+  }
+
+cleanup:
+  writeport_internal( 0x1ffd, 0 );
+  for( i = 0; i < SPECPLUS3_NUM_DRIVES; i++ ) {
+    if( allocated[ i ] ) {
+      fdd_unload( drives[ i ] );
+      disk_close( &drives[ i ]->disk );
+    }
+    events.drive = drives[ i ];
+    events.cleanup = 1;
+    event_foreach( fdd_test_event, &events );
+  }
+  if( machine_select( saved_machine ) ) r++;
+  if( r ) printf( "specplus3_motor_media_test failed: %d\n", r );
+  return r;
+}
+
 static int
 utils_open_loaded_disk_test( void )
 {
-  compat_file_vtable_t vtable;
+  compat_file_test_hooks vtable;
   utils_file file;
   disk_t disk;
   const char *filename = "already-loaded.img";
   int r = 0;
 
-  compat_file_get_vtable( &utils_file_previous_vtable );
+  compat_file_test_get_hooks( &utils_file_previous_vtable );
   vtable = utils_file_previous_vtable;
   vtable.open = utils_file_test_open;
   vtable.read = utils_file_test_read;
   utils_file_test_path = filename;
   utils_file_open_count = utils_file_read_count = 0;
-  compat_file_set_vtable( &vtable );
+  compat_file_test_set_hooks( &vtable );
 
   memset( &disk, 0, sizeof( disk ) );
   utils_file_init( &file, filename );
@@ -3768,7 +4312,7 @@ utils_open_loaded_disk_test( void )
 
   disk_close( &disk );
   utils_file_free( &file );
-  compat_file_set_vtable( &utils_file_previous_vtable );
+  compat_file_test_set_hooks( &utils_file_previous_vtable );
   if( r ) printf( "utils_open_loaded_disk_test failed\n" );
   return r;
 }
@@ -3821,7 +4365,7 @@ utils_open_loaded_disk_merge_test( void )
 {
   char temporary_path[] = "/tmp/fuse-disk-merge-XXXXXX";
   char filename_a[ PATH_MAX ], filename_b[ PATH_MAX ];
-  compat_file_vtable_t vtable;
+  compat_file_test_hooks vtable;
   utils_file file;
   disk_t disk;
   unsigned char *data;
@@ -3845,14 +4389,14 @@ utils_open_loaded_disk_merge_test( void )
   }
   close( fd );
 
-  compat_file_get_vtable( &utils_file_previous_vtable );
+  compat_file_test_get_hooks( &utils_file_previous_vtable );
   vtable = utils_file_previous_vtable;
   vtable.open = utils_file_test_open;
   vtable.read = utils_file_test_read;
   utils_file_test_path = filename_a;
   utils_file_open_count = utils_file_read_count = 0;
   utils_file_total_open_count = utils_file_total_read_count = 0;
-  compat_file_set_vtable( &vtable );
+  compat_file_test_set_hooks( &vtable );
 
   memset( &disk, 0, sizeof( disk ) );
   utils_file_init( &file, filename_a );
@@ -3869,7 +4413,7 @@ utils_open_loaded_disk_merge_test( void )
 
   disk_close( &disk );
   utils_file_free( &file );
-  compat_file_set_vtable( &utils_file_previous_vtable );
+  compat_file_test_set_hooks( &utils_file_previous_vtable );
   unlink( filename_b );
   if( r ) printf( "utils_open_loaded_disk_merge_test failed\n" );
   return r;
@@ -4212,58 +4756,354 @@ disk_open_fdi_semantics_test( void )
   return r;
 }
 
-static FILE compat_file_test_file;
-static int compat_file_test_calls[ 7 ];
-
-static compat_fd compat_file_test_open( const char *path GCC_UNUSED,
-                                        int write GCC_UNUSED )
-{ compat_file_test_calls[ 0 ]++; return &compat_file_test_file; }
-static off_t compat_file_test_get_length( compat_fd fd GCC_UNUSED )
-{ compat_file_test_calls[ 1 ]++; return 42; }
-static int compat_file_test_read( compat_fd fd GCC_UNUSED,
-                                  utils_file *file GCC_UNUSED )
-{ compat_file_test_calls[ 2 ]++; return 0; }
-static int compat_file_test_write( compat_fd fd GCC_UNUSED,
-                                   const unsigned char *buffer GCC_UNUSED,
-                                   size_t length GCC_UNUSED )
-{ compat_file_test_calls[ 3 ]++; return 0; }
-static int compat_file_test_close( compat_fd fd GCC_UNUSED )
-{ compat_file_test_calls[ 4 ]++; return 0; }
-static int compat_file_test_exists( const char *path GCC_UNUSED )
-{ compat_file_test_calls[ 5 ]++; return 1; }
-static int compat_file_test_unlink( const char *path GCC_UNUSED )
-{ compat_file_test_calls[ 6 ]++; return 0; }
-
+/* Synthetic EDSK records use different patterns so reading across a stored
+   boundary cannot accidentally pass. Positions name the clock-qualified FE. */
 static int
-compat_file_vtable_test( void )
+disk_open_ecpc_positions_test( void )
 {
-  compat_file_vtable_t vtable = {
-    compat_file_test_open, compat_file_test_get_length, compat_file_test_read,
-    compat_file_test_write, compat_file_test_close, compat_file_test_exists,
-    compat_file_test_unlink
-  };
-  compat_file_vtable_t previous_vtable;
+  libspectrum_byte image[256 + 16896 + 25], *header, *table, *data;
+  static const int positions[] = { 100, 2100, 6200 };
+  static const int codes[] = { 255, 0, 9 };
   utils_file file;
-  unsigned char buffer = 0;
-  compat_fd fd;
-  int i, r = 0;
+  disk_t disk;
+  libspectrum_word crc;
+  int test, j, k, pos, ids, marks, status, r = 0;
 
-  memset( compat_file_test_calls, 0, sizeof( compat_file_test_calls ) );
-  compat_file_get_vtable( &previous_vtable );
-  compat_file_set_vtable( &vtable );
-  vtable.open = NULL; /* The setter copies operations, like libspectrum's. */
-
-  fd = compat_file_open( "test", 0 );
-  if( fd != &compat_file_test_file || compat_file_get_length( fd ) != 42 ||
-      compat_file_read( fd, &file ) ||
-      compat_file_write( fd, &buffer, 1 ) || compat_file_close( fd ) ||
-      !compat_file_exists( "test" ) || compat_file_unlink( "test" ) ) r++;
-
-  compat_file_set_vtable( &previous_vtable );
-  for( i = 0; i < 7; i++ ) if( compat_file_test_calls[ i ] != 1 ) r++;
-  if( r ) printf( "compat_file_vtable_test failed\n" );
+  for( test = 0; test < 10; test++ ) {
+    memset( image, 0, sizeof( image ) );
+    memcpy( image, "EXTENDED", 8 );
+    image[0x30] = 2; /* track zero is unformatted, but has an offset entry */
+    image[0x31] = 1;
+    image[0x35] = 66;
+    header = image + 256;
+    memcpy( header, "Track-Info", 10 );
+    header[0x10] = 1;
+    header[0x13] = 2;
+    header[0x15] = 3;
+    header[0x17] = 0xe5;
+    data = header + 256;
+    for( j = 0; j < 3; j++ ) {
+      libspectrum_byte *sector = header + 0x18 + 8 * j;
+      int stored = j == 1 ? ( test == 1 ? 0 : 128 ) : 8192;
+      sector[0] = 20 + j;
+      sector[1] = 30 + j;
+      sector[2] = 40 + j;
+      sector[3] = codes[j];
+      sector[4] = sector[5] = 0x20;
+      sector[6] = stored & 0xff;
+      sector[7] = stored >> 8;
+      memset( data, 0x11 * ( j + 1 ), stored );
+      data += stored;
+    }
+    table = header + 16896;
+    memcpy( table, "Offset-Info\r\n", 14 );
+    /* zero length for the unformatted track, then length 6416 */
+    table[17] = 6416 & 0xff;
+    table[18] = 6416 >> 8;
+    for( j = 0; j < 3; j++ ) {
+      table[19 + 2 * j] = positions[j] & 0xff;
+      table[20 + 2 * j] = positions[j] >> 8;
+    }
+    utils_file_init( &file, "positions.dsk" );
+    file.buffer = image;
+    file.length = sizeof( image );
+    file.type = LIBSPECTRUM_ID_DISK_ECPC;
+    /* All-or-nothing optional offsets; malformed tables fall back safely. */
+    if( test == 2 ) file.length--;
+    if( test == 3 ) table[14] = 1;
+    if( test == 4 ) table[22] = 255; /* out of range */
+    if( test == 5 ) table[21] = table[22] = 0; /* out of order */
+    if( test == 6 ) table[0] = 0;
+    /* Stored range must fit its own block, even with trailing bytes. */
+    if( test == 7 ) header[0x1f] = 255;
+    if( test == 8 ) image[0x35] = 65;
+    if( test == 9 ) file.length = 255;
+    memset( &disk, 0, sizeof( disk ) );
+    disk.flag = DISK_FLAG_PLUS3_CPC;
+    status = disk_open_loaded( &disk, &file, 0, 0 );
+    if( test >= 2 ) {
+      if( status == DISK_OK ) r++;
+      disk_close( &disk );
+      continue;
+    }
+    if( status != DISK_OK ) { r++; disk_close( &disk ); continue; }
+    DISK_SET_TRACK_IDX( ( &disk ), 1 );
+    if( disk.c_bpt != 6416 ) r++;
+    ids = marks = 0;
+    for( j = 3; j < disk.c_bpt; j++ ) {
+      if( !bitmap_test( disk.clocks, j - 1 ) ) continue;
+      if( disk.track[j] == 0xfe ) ids++;
+      if( disk.track[j] == 0xfb ) marks++;
+    }
+    if( ids != 3 || marks != 3 ) r++;
+    for( j = 0; j < 3; j++ ) {
+      pos = positions[j];
+      if( disk.track[pos] != 0xfe || disk.track[pos + 1] != 20 + j ||
+          disk.track[pos + 2] != 30 + j || disk.track[pos + 3] != 40 + j ||
+          disk.track[pos + 4] != codes[j] ) r++;
+      crc = 0xffff;
+      for( k = pos - 3; k < pos + 7; k++ )
+        crc = crc_fdc( crc, disk.track[k] );
+      if( crc ) r++;
+      if( disk.track[( pos + 44 ) % disk.c_bpt] != 0xfb ) r++;
+      for( k = 0; k < ( j == 1 ? 128 : 256 ); k++ ) {
+        int expected = test == 1 && j == 1 ? 0xe5 : 0x11 * ( j + 1 );
+        if( disk.track[( pos + 45 + k ) % disk.c_bpt] != expected ) {
+          r++; break;
+        }
+      }
+    }
+    /* Last field crosses index; neither its prefix nor its clock map may
+       overwrite the first ID sync at byte 85. */
+    if( disk.track[0] != 0x33 || disk.track[84] != 0x33 ||
+        disk.track[85] != 0 || !bitmap_test( disk.clocks, 97 ) ) r++;
+    disk_close( &disk );
+  }
+  if( r ) printf( "disk_open_ecpc_positions_test failed: %d\n", r );
   return r;
 }
+
+static int
+disk_open_ecpc_headers_test( void )
+{
+  libspectrum_byte image[256 + 512 + 32 * 128], *header;
+  utils_file file;
+  disk_t disk;
+  int test, j, k, pos, ids, r = 0;
+
+  /* 29 fits the old header, 30 needs a second block, and 61 makes the
+     unrounded header exactly 512. Empty data fields test header sizing. */
+  for( test = 0; test < 3; test++ ) {
+    int sectors = test == 0 ? 30 : test == 1 ? 61 : 29;
+    int header_size = ( 24 + sectors * 8 + 255 ) & ~255;
+    memset( image, 0, sizeof( image ) );
+    memcpy( image, "EXTENDED", 8 );
+    image[0x30] = image[0x31] = 1;
+    image[0x34] = ( header_size + 32 * 128 ) / 256;
+    header = image + 256;
+    memcpy( header, "Track-Info", 10 );
+    header[0x13] = 2;
+    header[0x15] = sectors;
+    for( j = 0; j < sectors; j++ ) {
+      header[0x18 + 8 * j] = 20;
+      header[0x1a + 8 * j] = j + 1;
+      if( test == 0 ) {
+        header[0x1e + 8 * j] = 128;
+        memset( header + header_size + 128 * j, j + 1, 128 );
+      }
+    }
+    utils_file_init( &file, "headers.dsk" );
+    file.buffer = image;
+    file.length = 256 + header_size + 32 * 128;
+    file.type = LIBSPECTRUM_ID_DISK_ECPC;
+    memset( &disk, 0, sizeof( disk ) );
+    if( disk_open_loaded( &disk, &file, 0, 0 ) != DISK_OK ) {
+      r++; disk_close( &disk ); continue;
+    }
+    DISK_SET_TRACK_IDX( ( &disk ), 0 );
+    ids = 0;
+    for( pos = 3; pos < disk.c_bpt; pos++ ) {
+      if( !bitmap_test( disk.clocks, pos - 1 ) ) continue;
+      if( disk.track[pos] == 0xfe ) ids++;
+      if( test == 0 && disk.track[pos] == 0xfb ) {
+        for( k = 0; k < 128; k++ )
+          if( disk.track[pos + 1 + k] != ids ) { r++; break; }
+      }
+    }
+    if( ids != sectors ) r++;
+    disk_close( &disk );
+  }
+  if( r ) printf( "disk_open_ecpc_headers_test failed: %d\n", r );
+  return r;
+}
+
+static int
+disk_open_ecpc_stored_sizes_test( void )
+{
+  libspectrum_byte image[1536], *header, *data;
+  utils_file file;
+  disk_t disk;
+  int test, j, k, pos, ids, marks, first, second, stored, r = 0;
+
+  for( test = 0; test < 5; test++ ) {
+    /* Extra gap data, two weak copies, a short sector, and zero-length
+       records (ordinary and legacy workaround). All have a distinct neighbor. */
+    stored = test == 0 ? 606 : test == 1 ? 512 : test == 2 ? 128 : 0;
+    memset( image, 0, sizeof( image ) );
+    memcpy( image, "EXTENDED", 8 );
+    image[0x30] = image[0x31] = 1;
+    image[0x34] = 5;
+    header = image + 256;
+    memcpy( header, "Track-Info", 10 );
+    header[0x13] = 2;
+    header[0x15] = 2;
+    for( j = 0; j < 2; j++ ) {
+      header[0x18 + 8 * j] = 20;
+      header[0x1a + 8 * j] = j + 1;
+      header[0x1b + 8 * j] = 1;
+    }
+    header[0x1e] = stored & 0xff;
+    header[0x1f] = stored >> 8;
+    header[0x27] = 1; /* second record stores 256 bytes */
+    if( test == 4 ) { /* CPC_ISSUE_3 used to borrow 128 bytes from record 2 */
+      memset( header + 0x18, 0, 4 );
+      memset( header + 0x20, 1, 4 );
+      header[0x1c] = header[0x1d] = 0x20;
+    }
+    data = header + 256;
+    memset( data, 0x11, stored );
+    if( test == 0 ) memset( data + 256, 0x77, stored - 256 );
+    if( test == 1 ) {
+      memset( data + 256, 0x22, 256 );
+      header[0x1c] = header[0x1d] = 0x20;
+    }
+    memset( data + stored, 0x55, 256 );
+    utils_file_init( &file, "stored.dsk" );
+    file.buffer = image;
+    file.length = sizeof( image );
+    file.type = LIBSPECTRUM_ID_DISK_ECPC;
+    memset( &disk, 0, sizeof( disk ) );
+    if( test == 4 ) disk.flag = DISK_FLAG_PLUS3_CPC;
+    if( disk_open_loaded( &disk, &file, 0, 0 ) != DISK_OK ) {
+      r++; disk_close( &disk ); continue;
+    }
+    DISK_SET_TRACK_IDX( ( &disk ), 0 );
+    ids = marks = 0;
+    first = second = -1;
+    for( pos = 3; pos < disk.c_bpt; pos++ ) {
+      if( !bitmap_test( disk.clocks, pos - 1 ) ) continue;
+      if( disk.track[pos] == 0xfe ) ids++;
+      if( disk.track[pos] == 0xfb ) {
+        if( !marks++ ) first = pos + 1;
+        else second = pos + 1;
+      }
+    }
+    if( ids != 2 || marks != 2 || first < 0 || second < 0 ) r++;
+    else {
+      for( k = 0; k < ( test == 4 ? 128 : 256 ); k++ )
+        if( disk.track[second + k] != 0x55 ) { r++; break; }
+      for( k = 0; k < ( stored < 256 ? stored : 256 ); k++ )
+        if( disk.track[first + k] != 0x11 ) { r++; break; }
+      if( test == 0 ) {
+        /* CRC and initial gap bytes come from the explicit extended record. */
+        for( k = 256; k < 266; k++ )
+          if( disk.track[first + k] != 0x77 ) { r++; break; }
+      }
+      if( test == 1 ) {
+        for( k = 0; k < 256; k++ )
+          if( !bitmap_test( disk.weak, first + k ) ) { r++; break; }
+        if( bitmap_test( disk.weak, second ) ) r++;
+      }
+      if( test == 4 )
+        for( k = 0; k < 128; k++ )
+          if( disk.track[first + k] != 0 ) { r++; break; }
+    }
+    disk_close( &disk );
+  }
+  if( r ) printf( "disk_open_ecpc_stored_sizes_test failed: %d\n", r );
+  return r;
+}
+
+typedef struct upd_test_events_t {
+  upd_fdc *fdc;
+  int types[3], count;
+} upd_test_events_t;
+
+static void
+upd_test_collect_events( gpointer item, gpointer user_data )
+{
+  event_t *event = item;
+  upd_test_events_t *pending = user_data;
+  if( event->user_data == pending->fdc && pending->count < 3 )
+    pending->types[pending->count++] = event->type;
+}
+
+static int
+upd_raw_size_code_test( void )
+{
+  libspectrum_byte image[768], *header, results[7];
+  static const int codes[] = { 8, 9, 255 };
+  utils_file file;
+  fdd_t drive;
+  upd_fdc *fdc;
+  upd_test_events_t pending;
+  int test, j, id, r = 0;
+
+  for( test = 0; test < 3; test++ ) {
+    memset( image, 0, sizeof( image ) );
+    memcpy( image, "EXTENDED", 8 );
+    image[0x30] = image[0x31] = 1;
+    image[0x34] = 2;
+    header = image + 256;
+    memcpy( header, "Track-Info", 10 );
+    header[0x13] = 2;
+    header[0x15] = 1;
+    header[0x18] = 20;
+    header[0x1a] = 7;
+    header[0x1b] = codes[test];
+    header[0x1c] = header[0x1d] = 0x20;
+    header[0x1e] = 128;
+    memset( header + 256, 0x5a, 128 );
+    utils_file_init( &file, "raw-n.dsk" );
+    file.buffer = image;
+    file.length = sizeof( image );
+    file.type = LIBSPECTRUM_ID_DISK_ECPC;
+    memset( &drive, 0, sizeof( drive ) );
+    if( disk_open_loaded( &drive.disk, &file, 0, 0 ) != DISK_OK ) {
+      r++; disk_close( &drive.disk ); continue;
+    }
+    DISK_SET_TRACK_IDX( ( &drive.disk ), 0 );
+    id = -1;
+    for( j = 3; j < drive.disk.c_bpt; j++ )
+      if( drive.disk.track[j] == 0xfe && bitmap_test( drive.disk.clocks, j - 1 ) ) {
+        id = j; break;
+      }
+    if( id < 0 ) { r++; disk_close( &drive.disk ); continue; }
+    drive.ready = drive.selected = drive.loaded = drive.motoron = drive.loadhead = 1;
+    fdc = upd_fdc_alloc_fdc( UPD765A, UPD_CLOCK_4MHZ );
+    fdc->drive[0] = fdc->current_drive = &drive;
+    fdc->head_load = 1;
+    drive.disk.i = id - 3; /* short search: completes without a seek event */
+    upd_fdc_write_data( fdc, 0x4a );
+    upd_fdc_write_data( fdc, 0 );
+    if( fdc->state != UPD_FDC_STATE_RES || fdc->sector_length != 32768 ) r++;
+    for( j = 0; j < 7; j++ ) results[j] = upd_fdc_read_data( fdc );
+    if( results[0] || results[1] || results[2] || results[3] != 20 ||
+        results[4] || results[5] != 7 || results[6] != codes[test] ) r++;
+    /* Match the same raw N in READ DATA; the effective request remains 32K.
+       The short physical field must yield a bounded transfer and CRC error. */
+    drive.disk.i = id - 3;
+    for( j = 0; j < 9; j++ ) {
+      static const unsigned char command[] = { 0x46, 0, 20, 0, 7, 0, 7, 0x2a, 0xff };
+      upd_fdc_write_data( fdc, j == 5 ? codes[test] : command[j] );
+    }
+    if( fdc->rlen != 32768 || fdc->id_length != codes[test] ||
+        fdc->state != UPD_FDC_STATE_EXE || fdc->read_id ||
+        !( upd_fdc_read_status( fdc ) & 0x80 ) ||
+        ( fdc->status_register[1] & 4 ) ) r++;
+    else {
+      for( j = 0; j < 32768 && fdc->state == UPD_FDC_STATE_EXE; j++ ) {
+        int value = upd_fdc_read_data( fdc );
+        if( j < 128 && value != 0x5a ) r++;
+      }
+      if( j != 32768 || fdc->state != UPD_FDC_STATE_RES ) r++;
+      for( j = 0; j < 7; j++ ) results[j] = upd_fdc_read_data( fdc );
+      if( !( results[1] & 0x20 ) || !( results[2] & 0x20 ) ||
+          results[6] != codes[test] ) r++;
+    }
+    pending.fdc = fdc;
+    pending.count = 0;
+    event_foreach( upd_test_collect_events, &pending );
+    for( j = 0; j < pending.count; j++ )
+      event_remove_type_user_data( pending.types[j], fdc );
+    libspectrum_free( fdc );
+    disk_close( &drive.disk );
+  }
+  if( r ) printf( "upd_raw_size_code_test failed: %d\n", r );
+  return r;
+}
+
+
 
 #ifdef ENABLE_AUTOMATION
 
@@ -4608,15 +5448,90 @@ event_queue_test( void )
   return error;
 }
 
+static int
+printer_connection_test( void )
+{
+  libspectrum_machine old_machine = machine_current->machine;
+  int saved_printer = settings_current.printer;
+  int saved_zxprinter = settings_current.zxprinter;
+  int r = 0;
+
+  settings_current.printer = 0;
+  settings_current.zxprinter = 1;
+
+  if( machine_select( LIBSPECTRUM_MACHINE_PLUS3 ) ) {
+    settings_current.printer = saved_printer;
+    settings_current.zxprinter = saved_zxprinter;
+    return 1;
+  }
+
+  if( periph_is_active( PERIPH_TYPE_PARALLEL_PRINTER ) != 1 ) {
+    printf( "printer interface: +3 parallel port inactive with printer output disabled\n" );
+    r++;
+  }
+
+  if( readport_internal( 0x0ffd ) != 0xff ) {
+    printf( "printer interface: disconnected +3 printer must report busy\n" );
+    r++;
+  }
+  settings_current.printer = 1;
+  if( readport_internal( 0x0ffd ) != 0xfe ) {
+    printf( "printer interface: connected +3 printer must report ready\n" );
+    r++;
+  }
+  settings_current.printer = 0;
+
+  if( machine_select( LIBSPECTRUM_MACHINE_48 ) ) {
+    settings_current.printer = saved_printer;
+    settings_current.zxprinter = saved_zxprinter;
+    return 1;
+  }
+
+  if( periph_is_active( PERIPH_TYPE_ZXPRINTER ) != 1 ) {
+    printf( "printer interface: ZX Printer inactive with printer output disabled\n" );
+    r++;
+  }
+
+  if( readport_internal( 0x00fb ) != 0x3e ) {
+    printf( "printer connection: ZX Printer depends on serial/parallel setting\n" );
+    r++;
+  }
+  settings_current.printer = 1;
+  if( readport_internal( 0x00fb ) != 0x3e ) {
+    printf( "printer connection: connected ZX Printer must respond\n" );
+    r++;
+  }
+  settings_current.zxprinter = 0;
+  if( periph_update() ) r++;
+  if( periph_is_active( PERIPH_TYPE_ZXPRINTER ) ||
+      readport_internal( 0x00fb ) != 0xff ) {
+    printf( "printer connection: disconnected ZX Printer must not respond\n" );
+    r++;
+  }
+
+  settings_current.printer = saved_printer;
+  settings_current.zxprinter = saved_zxprinter;
+
+  if( machine_select( old_machine ) ) r++;
+
+  return r;
+}
+
 int
 unittests_run( void )
 {
   int r = 0;
+  libspectrum_machine saved = machine_current->machine;
 
   r += contention_test();
+  r += floating_bus_test();
+  /* The general suite includes 48K ROM fixtures and synthetic clock rewinds.
+     Keep model-specific checks above on the requested machine; dedicated
+     retained-bus tests below exercise all ASIC models with explicit lifecycle
+     transitions rather than treating those synthetic clocks as real cycles. */
+  if( machine_select( LIBSPECTRUM_MACHINE_48 ) ) return r + 1;
   r += rzx_post_interrupt_autosave_test();
   r += rzx_retrigger_autosave_test();
-  r += floating_bus_test();
   r += loader_unittest();
   r += tape_unittest();
   r += blip_synth_level_test();
@@ -4630,6 +5545,11 @@ unittests_run( void )
   r += ay_render_grid_continuity_test();
   r += ay_tail_write_survives_frame_boundary_test();
   r += floating_bus_merge_test();
+  r += retained_bus_test();
+  r += floatingbus_differential_unittest();
+  /* Fixture workflows run separately through check-floatingbus-host, where
+     the engine is READY and host operations are permitted. */
+  r += retained_bus_benchmark();
   r += snapshot_copy_from_releases_keyboard_test();
   r += snapshot_copy_from_releases_joystick_test();
   r += snapshot_custom_rom_is_replaced_by_soft_reset_test();
@@ -4648,6 +5568,7 @@ unittests_run( void )
   r += keyboard_simulate_keypress_test();
   r += keyboard_shifted_arrows_test();
   r += keyboard_shifted_arrows_release_all_test();
+  r += utils_read_le16_test();
   r += utils_safe_strdup_test();
   r += bitmap_ops_test();
   r += mempool_test();
@@ -4659,7 +5580,6 @@ unittests_run( void )
   r += rectangle_test();
   r += rectangle_realloc_test();
   r += scaler_for_size_test();
-  r += compat_file_vtable_test();
   r += machine_load_rom_bank_with_sizes_test();
   r += utils_file_lifecycle_test();
   r += utils_file_read_failure_test();
@@ -4676,6 +5596,8 @@ unittests_run( void )
   r += dck_malformed_test();
   r += dck_home_rom_ram_slots_test();
   r += utils_open_loaded_microdrive_test();
+  r += fdd_motor_media_test();
+  r += specplus3_motor_media_test();
   r += utils_open_loaded_disk_test();
   r += utils_open_loaded_compressed_disk_test();
   r += utils_open_loaded_disk_merge_test();
@@ -4685,12 +5607,18 @@ unittests_run( void )
   r += disk_open_fdi_bounds_test();
   r += disk_open_fdi_semantics_test();
   r += disk_open_fdi_recovery_test();
+  r += disk_open_ecpc_positions_test();
+  r += disk_open_ecpc_headers_test();
+  r += disk_open_ecpc_stored_sizes_test();
+  r += upd_raw_size_code_test();
   r += screenshot_scr_roundtrip_test();
   r += event_queue_test();
+  r += printer_connection_test();
 #ifdef ENABLE_AUTOMATION
   r += automation_audio_artifacts_test();
 #endif /* ENABLE_AUTOMATION */
 
+  if( machine_select( saved ) ) r++;
   printf("Final return value: %d (should be 0)\n", r);
 
   return r;

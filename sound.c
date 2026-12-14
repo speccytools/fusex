@@ -47,6 +47,7 @@
 #include "sound/ay_engine.h"
 #include "sound/audio_timeline.h"
 #include "sound/blipbuffer.h"
+#include "infrastructure/startup_test.h"
 #include "sound/output_mixer.h"
 #include "sound/source_synths.h"
 #include "sound/silence_noise.h"
@@ -55,6 +56,7 @@
 
 /* configuration */
 int sound_enabled = 0;		/* Are we currently using the sound card */
+static int lowlevel_owned;       /* Acquired before synthesis is ready. */
 
 static int sound_enabled_ever = 0; /* whether sound has *ever* been in use; see
 				      sound_ay_write() and sound_ay_reset() */
@@ -81,8 +83,8 @@ Blip_Buffer *right_buf = NULL;
 blip_sample_t *samples = NULL;
 static int sound_tv_route = -1;
 static libspectrum_dword audio_position;
-/* Advance audio at the ordinary time cadence, independently of FIFO latency
-   policy. Test builds may override the interval in CPU T-states. */
+/* Subframe delivery is opt-in: legacy backends retain frame-sized batches.
+   Test builds may override the interval in CPU T-states. */
 #ifdef FUSE_SOUND_TEST_INTERVAL
 static libspectrum_dword audio_cut_interval = FUSE_SOUND_TEST_INTERVAL;
 #else
@@ -114,7 +116,8 @@ sound_init_buffer( Blip_Buffer **buf )
   /* Allow up to 1s of playback buffer - this allows us to cope with slowing
      down to 2% of speed where a single Speccy frame generates just under 1s
      of sound */
-  if ( blip_buffer_set_sample_rate( *buf, settings_current.sound_freq, 1000 ) ) {
+  if( FUSE_STARTUP_FAIL( buf == &left_buf ? "sound.left" : "sound.right" ) ||
+      blip_buffer_set_sample_rate( *buf, settings_current.sound_freq, 1000 ) ) {
     sound_end();
     ui_error( UI_ERROR_ERROR, "out of memory at %s:%d", __FILE__, __LINE__ );
     return 0;
@@ -124,15 +127,15 @@ sound_init_buffer( Blip_Buffer **buf )
   return 1;
 }
 
-#ifndef UI_WIN32
+#ifndef SOUND_DIRECTSOUND
 #define MIN_SPEED_PERCENTAGE 2
 #define MAX_SPEED_PERCENTAGE 500
-#else                        /* #ifndef UI_WIN32 */
+#else                        /* #ifndef SOUND_DIRECTSOUND */
 /* We are limiting speed until bugs in the DirectSound driver are resolved, see
    [bugs:#364] for more details */
 #define MIN_SPEED_PERCENTAGE 50
 #define MAX_SPEED_PERCENTAGE 300
-#endif                       /* #ifndef UI_WIN32 */
+#endif                       /* #ifndef SOUND_DIRECTSOUND */
 
 static int
 is_in_sound_enabled_range( void )
@@ -180,11 +183,15 @@ sound_init( const char *device )
       sound_lowlevel_init( device, &settings_current.sound_freq,
                            &sound_stereo ) )
     return;
+  lowlevel_owned = 1;
+  if( FUSE_STARTUP_FAIL( "sound.backend" ) ) {
+    sound_end();
+    return;
+  }
 
   /* The device may not have given us a right channel, in which case the
      AY channels cannot be separated either. */
   if( !sound_stereo ) sound_stereo_ay = SOUND_STEREO_AY_NONE;
-
   if( sound_stereo_ay != SOUND_STEREO_AY_NONE &&
       sound_stereo_ay != SOUND_STEREO_AY_ACB &&
       sound_stereo_ay != SOUND_STEREO_AY_ABC ) {
@@ -213,8 +220,12 @@ sound_init( const char *device )
   frame_sample_count = 0;
   audio_frame_suspended = 1;
 #ifndef FUSE_SOUND_TEST_INTERVAL
+#ifdef SOUND_SUBFRAME_OUTPUT
   audio_cut_interval = sound_audio_interval_tstates(
                          sound_get_effective_processor_speed() );
+#else
+  audio_cut_interval = 0;
+#endif
 #endif
   if( audio_cut_interval && audio_event < 0 )
     audio_event = event_register( sound_audio_event, "Audio cut" );
@@ -227,6 +238,10 @@ sound_init( const char *device )
   samples = libspectrum_new0( blip_sample_t, sound_framesiz * sound_channels );
   frame_samples = libspectrum_new0( blip_sample_t,
                                     sound_framesiz * sound_channels );
+  if( FUSE_STARTUP_FAIL( "sound.samples" ) ) {
+    sound_end();
+    return;
+  }
 
   sound_enabled = sound_enabled_ever = 1;
   sound_tv_route = -1;
@@ -255,20 +270,24 @@ void
 sound_end( void )
 {
   if( audio_event >= 0 ) event_remove_type( audio_event );
-  if( sound_enabled ) {
-    ay_engine_end();
-    source_synths_end();
-    output_mixer_end();
-    delete_Blip_Buffer( &left_buf );
-    delete_Blip_Buffer( &right_buf );
+  /* Each synthesis helper tolerates absent resources. sound_enabled describes
+     usable output, not ownership of a partially constructed pipeline. */
+  ay_engine_end();
+  source_synths_end();
+  output_mixer_end();
+  delete_Blip_Buffer( &left_buf );
+  delete_Blip_Buffer( &right_buf );
 
-    if( settings_current.sound ) sound_lowlevel_end();
-    libspectrum_free( samples );
-    libspectrum_free( frame_samples );
-    audio_position = 0;
-    frame_sample_count = 0;
-    sound_enabled = 0;
+  if( lowlevel_owned ) {
+    lowlevel_owned = 0;
+    sound_lowlevel_end();
   }
+  libspectrum_free( samples );
+  libspectrum_free( frame_samples );
+  samples = frame_samples = NULL;
+  audio_position = 0;
+  frame_sample_count = 0;
+  sound_enabled = 0;
 }
 
 void

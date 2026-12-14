@@ -35,5 +35,9 @@ void printer_register_startup( void );
    change, so make printer_init() and printer_end() available */
 int printer_init( void *context );
 void printer_end( void );
+/* Settings application closes changed outputs before replacing settings, then
+   opens their new destinations. Open returns 0 on success (including NULL). */
+void printer_close_output( int graphics );
+int printer_open_output( int graphics );
 
 #endif				/* #ifndef FUSE_PRINTER_H */

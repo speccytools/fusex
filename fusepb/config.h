@@ -170,7 +170,10 @@
 /* #undef USE_WIDGET */
 
 /* Version number of libspectrum package (encoded in snapshots etc.)*/
-#define VERSION "1.10.1-fusex-0.1"
+#define VERSION "1.10.2-fusex-0.1"
+
+/* Defined if the macOS WAV internals are selected */
+#define WAV_INTERNAL_MACOS 1
 
 /* Define to 1 if your processor stores words with the most significant byte
    first (like Motorola and SPARC, unlike Intel and VAX). */

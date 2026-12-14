@@ -28,6 +28,7 @@
 #include <stdlib.h>
 
 #include "fuse.h"
+#include "fuse-host.h"
 #include "main.h"
 #include "settings.h"
 
@@ -63,7 +64,7 @@ int main(int argc, char *argv[])
 
   retval = NSApplicationMain( argc, (const char**)argv );
   
-  fuse_end();
+  fuse_shutdown();
   
   [pool release];
 

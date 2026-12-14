@@ -1890,11 +1890,11 @@ static const struct test_t tests[] = {
 #endif
 
 int
-main( int argc, char *argv[] )
+main( void )
 {
   const struct test_t *test;
 
-  if( display_init( &argc, &argv ) ) {
+  if( display_init() ) {
     fprintf( stderr, "Error from display_init()\n");
     return 1;
   }
@@ -1910,16 +1910,15 @@ main( int argc, char *argv[] )
     }
   }
 
+  display_end();
+  display_end();
+  /* Renderer teardown and reacquisition need no frontend lifecycle hooks. */
+  if( display_init() ) return 1;
+  display_end();
   return 0;
 }
 
 /* Dummy code for the rest of the UI */
-
-int
-ui_init( int *argc, char ***argv )
-{
-  return 0;
-}
 
 void uidisplay_area( int x, int y, int w, int h ) {}
 void uidisplay_frame_end( void ) {}

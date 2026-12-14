@@ -17,7 +17,7 @@
 */
 #include "config.h"
 
-#include "automation/automation.h"
+#include "automation/host-services.h"
 #include "compat.h"
 #include "timer/timer.h"
 
@@ -27,7 +27,7 @@ static int was_active;
 double
 timer_get_time( void )
 {
-  if( automation_active() ) {
+  if( host_services_active() ) {
     if( !was_active ) {
       virtual_time = 0.0;
       was_active = 1;
@@ -41,7 +41,7 @@ timer_get_time( void )
 void
 timer_sleep( int ms )
 {
-  if( automation_active() ) {
+  if( host_services_active() ) {
     if( !was_active ) {
       virtual_time = 0.0;
       was_active = 1;

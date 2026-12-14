@@ -573,5 +573,6 @@ phantom_typist_frame( void )
 int
 auto_load_is_enabled( void )
 {
-  return strcasecmp( settings_current.phantom_typist_mode, "Disabled" );
+  return settings_current.auto_load &&
+         strcasecmp( settings_current.phantom_typist_mode, "Disabled" );
 }

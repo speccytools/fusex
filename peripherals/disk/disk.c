@@ -23,6 +23,7 @@
 
 #include "config.h"
 
+#include <stdarg.h>
 #include <string.h>
 #ifdef HAVE_STRINGS_STRCASECMP
 #include <strings.h>
@@ -34,6 +35,7 @@
 #include "libspectrum.h"
 
 #include "bitmap.h"
+#include "compat.h"
 #include "crc.h"
 #include "disk.h"
 #include "phantom_typist.h"
@@ -231,17 +233,24 @@ id_seek( disk_t *d, int sector )
 }
 
 /* seclen 00 -> 128, 01 -> 256 ... byte */
+static size_t
+disk_file_write( const void *data, size_t size, size_t count, compat_fd file )
+{
+  if( !size || !count || size > SIZE_MAX / count ) return 0;
+  return compat_file_write( file, data, size * count ) ? 0 : count;
+}
+
 static int
-data_write_file( disk_t *d, FILE *file, int seclen )
+data_write_file( disk_t *d, compat_fd file, int seclen )
 {
   int len = 0x80 << seclen;
-  if( fwrite( &d->track[ d->i ], len, 1, file ) != 1 )
+  if( disk_file_write( &d->track[ d->i ], len, 1, file ) != 1 )
     return 1;
   return 0;
 }
 
 static int
-savetrack( disk_t *d, FILE *file, int head, int track, 
+savetrack( disk_t *d, compat_fd file, int head, int track,
 	    int sector_base, int sectors, int seclen )
 {
   int s;
@@ -263,7 +272,7 @@ savetrack( disk_t *d, FILE *file, int head, int track,
 }
 
 static int
-saverawtrack( disk_t *d, FILE *file, int head, int track  )
+saverawtrack( disk_t *d, compat_fd file, int head, int track  )
 {
   int h, t, s, seclen;
   int del;
@@ -1033,6 +1042,9 @@ open_udi( buffer_t *buffer, disk_t *d )
   size_t eof;
   libspectrum_dword crc;
 
+  /* Fixed 16-byte header plus trailing CRC, before reading any fields. */
+  if( buffer->file.length < 20 ) return d->status = DISK_OPEN;
+
   crc = ~(libspectrum_dword) 0;
 
   /* check file length */
@@ -1480,7 +1492,7 @@ fdi_data_offset( const buffer_t *buffer, size_t data_offset,
                  size_t track_offset, const libspectrum_byte *sector,
                  size_t *offset )
 {
-  size_t sector_offset = sector[5] + 256 * sector[6];
+  size_t sector_offset = utils_read_le16( sector + 5 );
   size_t length = (size_t) 0x80 << sector[3];
 
   if( data_offset > buffer->file.length ||
@@ -1503,11 +1515,11 @@ open_fdi( buffer_t *buffer, disk_t *d, int preindex )
   if( buffer->file.length < 14 ) return d->status = DISK_OPEN;
 
   d->wrprot = buff[0x03] == 1 ? 1 : 0;
-  d->sides = buff[0x06] + 256 * buff[0x07];
-  d->cylinders = buff[0x04] + 256 * buff[0x05];
+  d->sides = utils_read_le16( buff + 0x06 );
+  d->cylinders = utils_read_le16( buff + 0x04 );
   GEOM_CHECK;
-  data_offset = buff[0x0a] + 256 * buff[0x0b];
-  h = 0x0e + buff[0x0c] + 256 * buff[0x0d];		/* save head start */
+  data_offset = utils_read_le16( buff + 0x0a );
+  h = 0x0e + utils_read_le16( buff + 0x0c ); /* save head start */
   head_offset = h;
 
   /* first determine the longest track */
@@ -1644,6 +1656,158 @@ extern int fuse_exiting;		/* Shall we exit now? */
 /* track38 512 256 512 256 512 256 ... (9x) */
 #define CPC_ISSUE_5 5
 
+/* Validated on-disk track bounds, independent of the rendered track size. */
+typedef struct cpc_track_t {
+  size_t start, size, header_size;
+  const unsigned char *offsets;
+  int length, positioned;
+} cpc_track_t;
+
+/* Optional offsets refer to the FE byte, not the preceding sync bytes.
+   Validate the complete table before exposing any of it to the renderer. */
+static void
+cpc_offsets( buffer_t *buffer, cpc_track_t *tracks, int count, size_t end )
+{
+  const unsigned char *p, *table;
+  size_t available;
+  int i, j, sectors, length, offset, previous;
+
+  if( end > buffer->file.length || buffer->file.length - end < 15 ) return;
+  table = buffer->file.buffer + end;
+  if( memcmp( table, "Offset-Info\r\n", 14 ) || table[14] ) return;
+  p = table + 15;
+  available = buffer->file.length - end - 15;
+  for( i = 0; i < count; i++ ) {
+    sectors = tracks[i].size ? buffer->file.buffer[tracks[i].start + 0x15] : 0;
+    if( available < 2 + 2 * (size_t) sectors ) return;
+    length = utils_read_le16( p );
+    previous = -1;
+    for( j = 0; j < sectors; j++ ) {
+      offset = utils_read_le16( p + 2 + 2 * j );
+      if( !length || offset >= length || offset <= previous ) return;
+      previous = offset;
+    }
+    p += 2 + 2 * sectors;
+    available -= 2 + 2 * sectors;
+  }
+  p = table + 15;
+  for( i = 0; i < count; i++ ) {
+    sectors = tracks[i].size ? buffer->file.buffer[tracks[i].start + 0x15] : 0;
+    tracks[i].length = utils_read_le16( p );
+    tracks[i].offsets = p + 2;
+    p += 2 + 2 * sectors;
+  }
+}
+
+/* Initially support only DD MFM tracks whose IDs leave room for the usual
+   gap2 and sync fields. Do not guess positions when the table is absent. */
+static int
+cpc_can_position( const unsigned char *header, const cpc_track_t *track )
+{
+  int j, offset, next, sectors = header[0x15];
+
+  if( !track->offsets || !sectors || header[0x13] != 2 ||
+      header[0x12] > 1 || track->length < 3125 || track->length > 6500 )
+    return 0;
+  for( j = 0; j < sectors; j++ ) {
+    offset = utils_read_le16( track->offsets + 2 * j );
+    next = j + 1 < sectors ? utils_read_le16( track->offsets + 2 * j + 2 ) :
+                            track->length + utils_read_le16( track->offsets );
+    /* FE + CHRN + CRC, gap2, DAM sync/mark, next ID sync. */
+    if( next - offset < 62 ) return 0;
+    /* Extra copies or gap data need their own reconstruction, not clipping. */
+    if( utils_read_le16( header + 0x1e + 8 * j ) >
+        ( 128 << ( header[0x1b + 8 * j] > 8 ? 8 : header[0x1b + 8 * j] ) ) )
+      return 0;
+  }
+  return 1;
+}
+
+/* Circular byte writes are needed when a data field straddles index. */
+static void
+cpc_position_byte( disk_t *d, int *position, unsigned char value, int clock )
+{
+  int pos = *position % d->c_bpt;
+  if( pos < 0 ) pos += d->c_bpt;
+  d->track[pos] = value;
+  if( clock ) bitmap_set( d->clocks, pos );
+  *position = pos + 1;
+}
+
+static libspectrum_word
+cpc_position_mark( disk_t *d, int *position, unsigned char mark )
+{
+  libspectrum_word crc = 0xffff;
+  int j;
+
+  for( j = 0; j < 12; j++ ) cpc_position_byte( d, position, 0, 0 );
+  for( j = 0; j < 3; j++ ) {
+    cpc_position_byte( d, position, 0xa1, 1 );
+    crc = crc_fdc( crc, 0xa1 );
+  }
+  cpc_position_byte( d, position, mark, 0 );
+  return crc_fdc( crc, mark );
+}
+
+/* Render only the prefix before the next ID sync. Oversized N describes an
+   overlapping read, not additional physical space. Never fabricate a CRC at
+   the end of a clipped prefix, or borrow bytes from the next stored record. */
+static void
+cpc_position_track( buffer_t *buffer, disk_t *d, const cpc_track_t *track )
+{
+  const unsigned char *header = buffer->file.buffer + track->start;
+  const unsigned char *data = header + track->header_size;
+  int j, k, offset, next, pos, stored, nominal, space, length, bad_crc;
+  const unsigned char *sector;
+  libspectrum_word crc;
+
+  d->track[-3] = track->length & 0xff;
+  d->track[-2] = track->length >> 8;
+  DISK_SET_TRACK_IDX( d, header[0x10] * d->sides + header[0x11] );
+  memset( d->track, 0x4e, d->c_bpt );
+  memset( d->clocks, 0, 3 * DISK_CLEN( d->c_bpt ) );
+  for( j = 0; j < header[0x15]; j++ ) {
+    sector = header + 0x18 + 8 * j;
+    stored = utils_read_le16( sector + 6 );
+    nominal = 128 << ( sector[3] > 8 ? 8 : sector[3] );
+    offset = utils_read_le16( track->offsets + 2 * j );
+    next = j + 1 < header[0x15] ?
+      utils_read_le16( track->offsets + 2 * j + 2 ) :
+      track->length + utils_read_le16( track->offsets );
+    pos = offset - 15;
+    crc = cpc_position_mark( d, &pos, 0xfe );
+    for( k = 0; k < 4; k++ ) {
+      cpc_position_byte( d, &pos, sector[k], 0 );
+      crc = crc_fdc( crc, sector[k] );
+    }
+    if( ( sector[4] & 0x20 ) && !( sector[5] & 0x20 ) ) crc ^= 1;
+    cpc_position_byte( d, &pos, crc >> 8, 0 );
+    cpc_position_byte( d, &pos, crc & 0xff, 0 );
+    /* Bad ID CRC or missing data mark: keep the ID, but no reachable data. */
+    if( ( ( sector[4] & 0x20 ) && !( sector[5] & 0x20 ) ) ||
+        ( sector[5] & 1 ) ) {
+      data += stored;
+      continue;
+    }
+    pos = offset + 7 + 22;
+    crc = cpc_position_mark( d, &pos, sector[5] & 0x40 ? 0xf8 : 0xfb );
+    space = next - offset - 60;
+    length = nominal < space ? nominal : space;
+    for( k = 0; k < length; k++ ) {
+      unsigned char value = k < stored ? data[k] : header[0x17];
+      cpc_position_byte( d, &pos, value, 0 );
+      crc = crc_fdc( crc, value );
+    }
+    if( nominal + 2 <= space ) {
+      bad_crc = ( sector[5] & 0x20 ) || stored < nominal;
+      if( bad_crc ) crc ^= 1;
+      cpc_position_byte( d, &pos, crc >> 8, 0 );
+      cpc_position_byte( d, &pos, crc & 0xff, 0 );
+    }
+    data += stored;
+  }
+}
+
 static int
 open_cpc( buffer_t *buffer, disk_t *d, int preindex )
 {
@@ -1651,34 +1815,53 @@ open_cpc( buffer_t *buffer, disk_t *d, int preindex )
   int bpt, max_bpt = 0, trlen;
   int cpc_fix;
   unsigned char *hdrb, *tltbl=NULL;
+  cpc_track_t tracks[170];
+  size_t end, size, used;
+  int count, header_size;
 #ifdef CPC_DEBUG
   int cpc_fix_fix = 0;
 #endif
 
+  if( buffavail( buffer ) < 256 ) return d->status = DISK_OPEN;
+  memset( tracks, 0, sizeof( tracks ) );
   d->sides = buff[0x31];
   d->cylinders = buff[0x30];			/* maximum number of tracks */
   GEOM_CHECK;
 /* first scan for the longest track */
   if( d->type != DISK_ECPC ) {
     /* All track sizes in the standard disk image must be the same */
-    trlen = buff[0x32] + 256 * buff[0x33];
+    trlen = utils_read_le16( buff + 0x32 );
   } else {
     trlen = -1;
     tltbl = &buff[0x34]; /* track size table */
   }
-  idx = 256;
-  for( i = 0; i < d->sides * d->cylinders; i++ ) {
-    if( buff[ idx + 0x13 ] == 0 ) /* we now assume MFM */
-      buff[ idx + 0x13 ] = 2;
-    idx += d->type == DISK_ECPC ? tltbl[i] * 256 : trlen;
+  /* Validate complete track blocks and stored ranges before either pass.
+     In particular, an unformatted track has no header to inspect or alter. */
+  end = 256;
+  count = d->sides * d->cylinders;
+  for( i = 0; i < count; i++ ) {
+    size = d->type == DISK_ECPC ? tltbl[i] * 256 : trlen;
+    tracks[i].start = end;
+    tracks[i].size = size;
+    if( !size ) continue;
+    if( end > buffer->file.length || size > buffer->file.length - end ||
+        size < 256 ) return d->status = DISK_OPEN;
+    hdrb = buffer->file.buffer + end;
+    if( memcmp( hdrb, "Track-Info", 10 ) ) return d->status = DISK_OPEN;
+    header_size = ( 24 + 8 * hdrb[0x15] + 255 ) & ~255;
+    if( (size_t) header_size > size ) return d->status = DISK_OPEN;
+    tracks[i].header_size = header_size;
+    used = header_size;
+    for( j = 0; j < hdrb[0x15]; j++ ) {
+      seclen = d->type == DISK_ECPC ? utils_read_le16( hdrb + 0x1e + 8 * j ) :
+               128 << ( hdrb[0x1b + 8 * j] > 8 ? 8 : hdrb[0x1b + 8 * j] );
+      if( (size_t) seclen > size - used ) return d->status = DISK_OPEN;
+      used += seclen;
+    }
+    if( !hdrb[0x13] ) hdrb[0x13] = 2; /* unspecified encoding: MFM */
+    end += size;
   }
-  buffer->index = idx;
-/* later we try to use Offset-Info block to determine gap lengths...
-  if( buffavail( buffer ) >= 13 && !memcmp( buff, "Offset-Info\r\n", 13 ) )
-    offinf = buff;
-  else
-    offinf = NULL;
-*/
+  if( d->type == DISK_ECPC ) cpc_offsets( buffer, tracks, count, end );
   buffer->index = 256;
 #ifdef CPC_DEBUG
 fprintf( stderr, "%ds/%dc\n", d->sides, d->cylinders );
@@ -1700,8 +1883,7 @@ fprintf( stderr, "%ds/%dc\n", d->sides, d->cylinders );
     if( buffavail( buffer ) < 256 ||
 	memcmp( buff, "Track-Info", 10 ) )		/* check track header */
       return d->status = DISK_OPEN;
-    j = 24 + 8 * buff[ 0x15 ];				/* sector info block(s) */
-    j += 0x100 - ( j % 0x100 );				/* round up to next 0x100 */
+    j = ( 24 + 8 * buff[ 0x15 ] + 255 ) & ~255; /* sector info blocks */
     if( buff[ 0x15 ] > 29 && buffavail( buffer ) < j ) { /* https://simonowen.com/misc/extextdsk.txt */
       return d->status = DISK_OPEN;                      /* Sector count space check */
     }
@@ -1727,9 +1909,8 @@ fprintf( stderr, "%ds/%dc\n", d->sides, d->cylinders );
 fprintf( stderr, "%d:: %d/%d.%d [%d] %d", i, buff[ 0x15 ], gap, buff[0x13], buffer->index, bpt );
 #endif
     for( j = 0; j < buff[ 0x15 ]; j++ ) {			/* each sector */
-      seclen = d->type == DISK_ECPC ? buff[ 0x1e + 8 * j ] +
-				      256 * buff[ 0x1f + 8 * j ]
-				    : 0x80 << buff[ 0x1b + 8 * j ];
+      seclen = d->type == DISK_ECPC ? utils_read_le16( buff + 0x1e + 8 * j )
+				    : 0x80 << ( buff[ 0x1b + 8 * j ] > 8 ? 8 : buff[ 0x1b + 8 * j ] );
       idlen = 0x80 << ( buff[ 0x1b + 8 * j ] > 7 ? 8 : buff[ 0x1b + 8 * j ] );
 					/* sector length from ID if N >= 8 -> N = 8 */
       if( d->type != DISK_ECPC && (
@@ -1772,9 +1953,18 @@ fprintf( stderr, " (%d/%d) %d", seclen, idlen, bpt );
 	  cpc_fix = CPC_ISSUE_NONE;
       }
     }
+    /* Opt in only when legacy reconstruction cannot fit even minimal gaps.
+       Existing workarounds and ordinary tracks retain their original layout. */
+    if( cpc_fix == CPC_ISSUE_NONE &&
+        bpt - buff[0x15] * gaps[gap].len[3] > 6250 &&
+        cpc_can_position( buff, &tracks[i] ) ) {
+      tracks[i].positioned = 1;
+      bpt = tracks[i].length;
+    }
     buff[0x00] = cpc_fix;		/* we use "Track-Info..." T to store "FIX" */
     /* bpt := bpt(0) + NxGAP3 */
-    if( bpt > 6250 / ( buff[0x13] == 2 ? 1 : 2 ) ) { /* DD first try to align gap3 */
+    if( !tracks[i].positioned &&
+        bpt > 6250 / ( buff[0x13] == 2 ? 1 : 2 ) ) { /* DD first try to align gap3 */
       if( cpc_fix == CPC_ISSUE_NONE && 
           bpt - buff[ 0x15 ] * gaps[gap].len[3] <= 
             6250 / ( buff[0x13] == 2 ? 1 : 2 ) - buff[ 0x15 ] * 8 ) {
@@ -1825,7 +2015,7 @@ if( cpc_fix_fix ) {
     if( d->type == DISK_ECPC && tltbl[i] == 0 ) continue; /* skip unformatted tracks */
     hdrb = buff;
     idx_save = buffer->index;
-    buffer->index += 256;		/* skip to data */
+    buffer->index += tracks[i].header_size; /* skip all sector info blocks */
 /*
     gap = (unsigned char)hdrb[0x16] == 0xff ? GAP_MINIMAL_FM : GAP_MINIMAL_MFM;
 */
@@ -1850,6 +2040,11 @@ if( cpc_fix_fix ) {
     }
 
     DISK_SET_TRACK_IDX( d, i );
+    if( tracks[i].positioned ) {
+      cpc_position_track( buffer, d, &tracks[i] );
+      buffer->index = tracks[i].start + tracks[i].size;
+      continue;
+    }
     if( d->c_bpt == 6500 ) { /* DD+ */
       if( cpc_fix != CPC_ISSUE_1 ) { /* only + tracks use 6500 bpt */
         d->track[-3] = 6250 % 256;
@@ -1864,12 +2059,14 @@ if( cpc_fix_fix ) {
     postindex_add( d, gap );
 
     for( j = 0; j < hdrb[0x15]; j++ ) {			/* each sector */
-      seclen = d->type == DISK_ECPC ? hdrb[ 0x1e + 8 * j ] +	/* data length in sector */
-				      256 * hdrb[ 0x1f + 8 * j ]
-				    : 0x80 << hdrb[ 0x1b + 8 * j ];
+      buffer_t record;
+      size_t sector_end;
+      seclen = d->type == DISK_ECPC ? utils_read_le16( hdrb + 0x1e + 8 * j )
+				    : 0x80 << ( hdrb[ 0x1b + 8 * j ] > 8 ? 8 : hdrb[ 0x1b + 8 * j ] );
       idlen = 0x80 << ( hdrb[ 0x1b + 8 * j ] > 7 ? 8 : hdrb[ 0x1b + 8 * j ] );
-					/* sector length from ID if N >= 8 -> N = 8
-					https://simonowen.com/misc/extextdsk.txt */
+      sector_end = buffer->index + seclen;
+      record = *buffer;
+      record.file.length = sector_end; /* no borrowing from following records */
 
       if( hdrb[ 0x00 ] == CPC_ISSUE_2 && j == 0 ) {	/* repositionate the dummy sector (?)  */
         d->i = 8;
@@ -1879,42 +2076,44 @@ if( cpc_fix_fix ) {
                  hdrb[ 0x1c + 8 * j ] & 0x20 && !( hdrb[ 0x1d + 8 * j ] & 0x20 ) ? 
                  CRC_ERROR : CRC_OK );
       if( cpc_fix == CPC_ISSUE_1 && j == 0 ) {	/* 6144 or 8192 */
-        data_add( d, buffer, NULL, seclen > 6144 ? 6384 : seclen,
+        data_add( d, &record, NULL, seclen > 6144 ? 6384 : seclen,
 		hdrb[ 0x1d + 8 * j ] & 0x40 ? DDAM : NO_DDAM, gap, 
 		hdrb[ 0x1c + 8 * j ] & 0x20 && hdrb[ 0x1d + 8 * j ] & 0x20 ?
 		CRC_ERROR : CRC_OK, 0x00, NULL );
-	if( seclen > 6144 )
-          buffer->index += seclen - 6384;
+        /* Input advancement is determined by the stored range below. */
       } else if( cpc_fix == CPC_ISSUE_2 && j == 0 ) {	/* 6144, 10x512 */
         datamark_add( d, hdrb[ 0x1d + 8 * j ] & 0x40 ? DDAM : NO_DDAM, gap );
         gap_add( d, 2, gap );
         buffer->index += seclen;
       } else if( cpc_fix == CPC_ISSUE_3 ) {	/* (128,) 256, 512, ... 4096k */
-        data_add( d, buffer, NULL, 128,
-		hdrb[ 0x1d + 8 * j ] & 0x40 ? DDAM : NO_DDAM, gap, 
+        data_add( d, &record, NULL, 128,
+		hdrb[ 0x1d + 8 * j ] & 0x40 ? DDAM : NO_DDAM, gap,
 		hdrb[ 0x1c + 8 * j ] & 0x20 && hdrb[ 0x1d + 8 * j ] & 0x20 ?
 		CRC_ERROR : CRC_OK, 0x00, NULL );
-        buffer->index += seclen - 128;
       } else if( cpc_fix == CPC_ISSUE_5 ) {	/* 9x512 */
       /* 512 256 512 256 512 256 512 256 512 */
         if( idlen == 256 ) {
-          data_add( d, NULL, buff, 512,
+          unsigned char payload[512];
+          memset( payload, hdrb[0x17], sizeof( payload ) );
+          memcpy( payload, buff, seclen < 512 ? seclen : 512 );
+          data_add( d, NULL, payload, 512,
 		hdrb[ 0x1d + 8 * j ] & 0x40 ? DDAM : NO_DDAM, gap,
 		hdrb[ 0x1c + 8 * j ] & 0x20 && hdrb[ 0x1d + 8 * j ] & 0x20 ?
 		CRC_ERROR : CRC_OK, 0x00, NULL );
 	  buffer->index += idlen;
         } else {
-          data_add( d, buffer, NULL, idlen,
+          data_add( d, &record, NULL, idlen,
 		hdrb[ 0x1d + 8 * j ] & 0x40 ? DDAM : NO_DDAM, gap,
 		hdrb[ 0x1c + 8 * j ] & 0x20 && hdrb[ 0x1d + 8 * j ] & 0x20 ?
 		CRC_ERROR : CRC_OK, 0x00, NULL );
 	}
       } else {
-        if( data_add( d, buffer, NULL, seclen > idlen ? idlen : seclen,
+        if( data_add( d, &record, NULL, seclen > idlen ? idlen : seclen,
 		hdrb[ 0x1d + 8 * j ] & 0x40 ? DDAM : NO_DDAM, gap,
 		hdrb[ 0x1c + 8 * j ] & 0x20 && hdrb[ 0x1d + 8 * j ] & 0x20 ?
 		CRC_ERROR : CRC_OK, 0x00, &idx ) )
-	  buffer->index += seclen; /* if cannot add data, we have to advance buffer->index! */
+          return d->status = DISK_UNSUP;
+        buffer->index = record.index;
         if( seclen > idlen && seclen % idlen ) { /* data in gap ??? */
           int k, save_index;
 
@@ -1935,6 +2134,7 @@ if( cpc_fix_fix ) {
 					/* ( ( N * len ) / len - 1 ) * len */
         }
       }
+      buffer->index = sector_end;
     }
     gap4_add( d, gap );
 /* extended DSK image uses track size table */
@@ -2267,14 +2467,7 @@ disk_open_buffer( disk_t *d, const utils_file *file, int preindex )
   const char *filename = file->filename;
   libspectrum_id_t type;
 
-#ifdef GEKKO		/* Wii doesn't have access() */
-  d->wrprot = 0;
-#else			/* #ifdef GEKKO */
-  if( access( filename, W_OK ) == -1 )		/* file read only */
-    d->wrprot = 1;
-  else
-    d->wrprot = 0;
-#endif			/* #ifdef GEKKO */
+  d->wrprot = !compat_file_writable( filename );
 
   buffer.file = *file;              /* borrowed: never close this buffer */
   buffer.index = 0;
@@ -2334,8 +2527,10 @@ fprintf( stderr, "\n::::%s:::: ", filename );
     return d->status = DISK_OPEN;
   }
   if( d->status != DISK_OK ) {
-    if( d->data != NULL )
+    if( d->data != NULL ) {
       libspectrum_free( d->data );
+      d->data = NULL;
+    }
 #ifdef CPC_DEBUG
 fprintf( stderr, "\n!!!!error opening: %s!!!!\n", filename );
 #ifdef CPC_DEBUG_EXIT
@@ -2422,7 +2617,8 @@ disk_merge_sides( disk_t *d, disk_t *d1, disk_t *d2, int autofill )
 }
 
 static int disk_open_internal( disk_t *d, const char *filename, int preindex,
-                               int merge_disks, const utils_file *file );
+                               int merge_disks, int ask_merge,
+                               const utils_file *file );
 
 static int
 disk_open_initial( disk_t *d, const char *filename, int preindex,
@@ -2437,32 +2633,36 @@ disk_open_loaded( disk_t *d, const utils_file *file, int preindex,
                   int merge_disks )
 {
   if( !file || !file->filename || !file->buffer ) return d->status = DISK_OPEN;
-  return disk_open_internal( d, file->filename, preindex, merge_disks, file );
+  return disk_open_internal( d, file->filename, preindex, merge_disks,
+                             settings_current.disk_ask_merge, file );
 }
 
 int
 disk_open( disk_t *d, const char *filename, int preindex, int merge_disks )
 {
-  return disk_open_internal( d, filename, preindex, merge_disks, NULL );
+  return disk_open_internal( d, filename, preindex, merge_disks,
+                             settings_current.disk_ask_merge, NULL );
 }
 
-static int
-disk_open_internal( disk_t *d, const char *filename, int preindex,
-                    int merge_disks, const utils_file *file )
+int
+disk_open_loaded_authorized( disk_t *d, const utils_file *file, int preindex,
+                             int merge_disks )
+{
+  if( !file || !file->filename || !file->buffer ) return d->status = DISK_OPEN;
+  return disk_open_internal( d, file->filename, preindex, merge_disks, 0,
+                             file );
+}
+
+static char *
+disk_merge_side_name( const char *filename )
 {
   char *filename2;
   char c = ' ';
-  int l, g = 0, pos = 0;
-  disk_t d1, d2;
-
-  d->filename = NULL;
-  if( filename == NULL || *filename == '\0' )
-    return d->status = DISK_OPEN;
+  size_t l, pos = 0;
+  int g = 0;
 
   l = strlen( filename );
-
-  if( !merge_disks || l < 7 )	/* if we do not want to open two separated disk image as one double sided disk */
-    return disk_open_initial( d, filename, preindex, file );
+  if( l < 7 ) return NULL;
 
   filename2 = (char *)filename + ( l - 1 );
   while( l ) {				/* [Ss]ide[ _][abAB12][ _.]*[ _.] */
@@ -2494,28 +2694,53 @@ disk_open_internal( disk_t *d, const char *filename, int preindex,
     } else {
       g = 0;
     }
-    l--;
-    filename2--;
+    if( --l ) filename2--;
   }
-  if( g != 4 )
-    return d->status = disk_open_initial( d, filename, preindex, file );
+  if( g != 4 ) return NULL;
+  filename2 = utils_safe_strdup( filename );
+  filename2[pos] = c;
+  return filename2;
+}
+
+int
+disk_has_merge_side_name( const char *filename )
+{
+  char *side_name = disk_merge_side_name( filename );
+  int eligible = side_name != NULL;
+  libspectrum_free( side_name );
+  return eligible;
+}
+
+static int
+disk_open_internal( disk_t *d, const char *filename, int preindex,
+                    int merge_disks, int ask_merge, const utils_file *file )
+{
+  char *filename2;
+  disk_t d1, d2;
+
+  d->filename = NULL;
+  if( !filename || !*filename ) return d->status = DISK_OPEN;
+  filename2 = merge_disks ? disk_merge_side_name( filename ) : NULL;
+  if( !filename2 ) return disk_open_initial( d, filename, preindex, file );
   d1.data = NULL; d1.flag = d->flag;
   d2.data = NULL; d2.flag = d->flag;
-  filename2 = utils_safe_strdup( filename );
-  *(filename2 + pos) = c;
 
-  if( settings_current.disk_ask_merge &&
+  if( ask_merge &&
       !ui_query( "Try to merge 'B' side of this disk?" ) ) {
     libspectrum_free( filename2 );
     return d->status = disk_open_initial( d, filename, preindex, file );
   }
 
   if( disk_open2( &d2, filename2, preindex ) ) {
+    libspectrum_free( filename2 );
     return d->status = disk_open_initial( d, filename, preindex, file );
   }
 
-  if( disk_open_initial( &d1, filename, preindex, file ) )
+  if( disk_open_initial( &d1, filename, preindex, file ) ) {
+    disk_close( &d2 );
+    libspectrum_free( filename2 );
     return d->status = d1.status;
+  }
 
   if( disk_merge_sides( d, &d1, &d2, 0x00 ) ) {
     disk_close( &d2 );
@@ -2529,7 +2754,7 @@ disk_open_internal( disk_t *d, const char *filename, int preindex,
 /*--------------------- start of write section ----------------*/
 
 static int
-write_udi( FILE *file, disk_t *d )
+write_udi( compat_fd file, disk_t *d )
 {
   int i, j, error;
   size_t len;
@@ -2562,7 +2787,7 @@ write_udi( FILE *file, disk_t *d )
   head[9] = d->cylinders - 1;
   head[10] = d->sides - 1;
   head[11] = head[12] = head[13] = head[14] = head[15] = 0;
-  if( fwrite( head, 16, 1, file ) != 1 )
+  if( disk_file_write( head, 16, 1, file ) != 1 )
     return d->status = DISK_WRPART;
   for( j = 0; j < 16; j++ )
     crc = crc_udi( crc, head[j] );
@@ -2571,7 +2796,7 @@ write_udi( FILE *file, disk_t *d )
     head[0] = d->track[-1];		/* track type */
     head[1] = d->track[-3];		/* track len  */
     head[2] = d->track[-2];		/* track len2 */
-    if( fwrite( head, 3, 1, file ) != 1 )
+    if( disk_file_write( head, 3, 1, file ) != 1 )
       return d->status = DISK_WRPART;
 
     for( j = 0; j < 3; j++ )
@@ -2581,7 +2806,7 @@ write_udi( FILE *file, disk_t *d )
       len = 4 + d->track[-3] + 256 * d->track[-2];
     else
       len = UDI_TLEN( d->track[-1], d->track[-3] + 256 * d->track[-2] );
-    if( fwrite( d->track, len, 1, file ) != 1 )
+    if( disk_file_write( d->track, len, 1, file ) != 1 )
       return d->status = DISK_WRPART;
 
     for( j = len; j > 0; j-- ) {
@@ -2593,8 +2818,8 @@ write_udi( FILE *file, disk_t *d )
   head[1] = ( crc >> 8 ) & 0xff;
   head[2] = ( crc >> 16 ) & 0xff;
   head[3] = ( crc >> 24 ) & 0xff;
-  if( fwrite( head, 4, 1, file ) != 1 )		/* CRC */
-    fclose( file );
+  if( disk_file_write( head, 4, 1, file ) != 1 )	/* CRC */
+    return d->status = DISK_WRPART; /* disk_write owns the single close. */
 
 #ifdef LIBSPECTRUM_SUPPORTS_ZLIB_COMPRESSION
   /* Keep tracks uncompressed in memory */
@@ -2607,7 +2832,7 @@ write_udi( FILE *file, disk_t *d )
 }
 
 static int
-write_img_mgt_opd( FILE *file, disk_t *d )
+write_img_mgt_opd( compat_fd file, disk_t *d )
 {
   int i, j, sbase, sectors, seclen, mfm, cyl;
 
@@ -2640,7 +2865,7 @@ write_img_mgt_opd( FILE *file, disk_t *d )
 }
 
 static int
-write_d40_d80( FILE *file, disk_t *d )
+write_d40_d80( compat_fd file, disk_t *d )
 {
   int i, j, sbase, sectors, seclen, mfm, cyl;
 
@@ -2664,7 +2889,7 @@ write_d40_d80( FILE *file, disk_t *d )
 }
 
 static int
-write_trd( FILE *file, disk_t *d )
+write_trd( compat_fd file, disk_t *d )
 {
   int i, j, sbase, sectors, seclen, mfm, cyl;
 
@@ -2683,7 +2908,7 @@ write_trd( FILE *file, disk_t *d )
 }
 
 static int
-write_sad( FILE *file, disk_t *d )
+write_sad( compat_fd file, disk_t *d )
 {
   int i, j, sbase, sectors, seclen, mfm, cyl;
 
@@ -2696,7 +2921,7 @@ write_sad( FILE *file, disk_t *d )
   head[19] = cyl;
   head[20] = sectors;
   head[21] = seclen * 4;
-  if( fwrite( head, 22, 1, file ) != 1 )	/* SAD head */
+  if( disk_file_write( head, 22, 1, file ) != 1 )	/* SAD head */
     return d->status = DISK_WRPART;
 
   for( j = 0; j < d->sides; j++ ) {	/* OUT-OUT */
@@ -2709,7 +2934,7 @@ write_sad( FILE *file, disk_t *d )
 }
 
 static int
-write_fdi( FILE *file, disk_t *d )
+write_fdi( compat_fd file, disk_t *d )
 {
   int i, j, k, sbase, sectors, seclen, mfm, del;
   int h, t, s, b;
@@ -2734,7 +2959,7 @@ write_fdi( FILE *file, disk_t *d )
   head[0x09] = ( h + 0x0e ) >> 8; /* "http://fuse-emulator.sourceforge.net" */
   head[0x0a] = ( h + 0x33 ) & 0xff;	/* data offset */
   head[0x0b] = ( h + 0x33 ) >> 8;
-  if( fwrite( head, 14, 1, file ) != 1 )	/* FDI head */
+  if( disk_file_write( head, 14, 1, file ) != 1 )	/* FDI head */
     return d->status = DISK_WRPART;
 
   /* write track headers */
@@ -2751,7 +2976,7 @@ write_fdi( FILE *file, disk_t *d )
       head[0x05] = 0;
       guess_track_geom( d, j, i, &sbase, &sectors, &seclen, &mfm );
       head[0x06] = sectors;
-      if( fwrite( head, 7, 1, file ) != 1 )	/* track header */
+      if( disk_file_write( head, 7, 1, file ) != 1 )	/* track header */
 	return d->status = DISK_WRPART;
 
       DISK_SET_TRACK( d, j, i );
@@ -2774,7 +2999,7 @@ write_fdi( FILE *file, disk_t *d )
 	  }
 	  k++;
 	}			/* Sector header */
-	if( fwrite( head, 7 * k, 1, file ) != 1 )
+	if( disk_file_write( head, 7 * k, 1, file ) != 1 )
 	  return d->status = DISK_WRPART;
 
 	sectors -= k;
@@ -2783,7 +3008,7 @@ write_fdi( FILE *file, disk_t *d )
       toff += soff;
     }
   }
-  if( fwrite( "http://fuse-emulator.sourceforge.net", 37, 1, file ) != 1 )
+  if( disk_file_write( "http://fuse-emulator.sourceforge.net", 37, 1, file ) != 1 )
     return d->status = DISK_WRPART;
 
   /* write data */
@@ -2797,7 +3022,7 @@ write_fdi( FILE *file, disk_t *d )
 }
 
 static int
-write_cpc( FILE *file, disk_t *d )
+write_cpc( compat_fd file, disk_t *d )
 {
   int i, j, k, sbase, sectors, seclen, mfm, cyl;
   int h, t, s, b;
@@ -2825,7 +3050,7 @@ write_cpc( FILE *file, disk_t *d )
   len = sectors * ( 0x80 << seclen ) + 256;
   head[0x32] = len & 0xff;
   head[0x33] = len >> 8;
-  if( fwrite( head, 256, 1, file ) != 1 )	/* CPC head */
+  if( disk_file_write( head, 256, 1, file ) != 1 )	/* CPC head */
     return d->status = DISK_WRPART;
 
   memset( head, 0, 256 );
@@ -2852,7 +3077,7 @@ write_cpc( FILE *file, disk_t *d )
 	}
 	k++;
       }
-      if( fwrite( head, 256, 1, file ) != 1 )	/* Track head */
+      if( disk_file_write( head, 256, 1, file ) != 1 )	/* Track head */
 	return d->status = DISK_WRPART;
 
       if( saverawtrack( d, file, j, i ) )
@@ -2863,7 +3088,7 @@ write_cpc( FILE *file, disk_t *d )
 }
 
 static int
-write_scl( FILE *file, disk_t *d )
+write_scl( compat_fd file, disk_t *d )
 {
   int i, j, k, l, t, s, sbase, sectors, seclen, mfm, del, cyl;
   int entries;
@@ -2889,7 +3114,7 @@ write_scl( FILE *file, disk_t *d )
 
   memcpy( head, "SINCLAIR", 8 );
   sum += entries;
-  if( fwrite( head, 9, 1, file ) != 1 )
+  if( disk_file_write( head, 9, 1, file ) != 1 )
     return d->status = DISK_WRPART;
 
   /* save SCL entries */
@@ -2903,7 +3128,7 @@ write_scl( FILE *file, disk_t *d )
     if( k == 0 && ( !id_seek( d, j ) || !datamark_read( d, &del ) ) )
       return d->status = DISK_GEOM;
 
-    if( fwrite( d->track + d->i + k, 14, 1, file ) != 1 )
+    if( disk_file_write( d->track + d->i + k, 14, 1, file ) != 1 )
       return d->status = DISK_WRPART;
     sectors += d->track[ d->i + k + 13 ];	/* file length in sectors */
     for( s = 0; s < 14; s++ ) {
@@ -2969,63 +3194,78 @@ write_scl( FILE *file, disk_t *d )
   head[2] = ( sum >> 16 ) & 0xff;
   head[3] = ( sum >> 24 ) & 0xff;
 
-  if( fwrite( head, 4, 1, file ) != 1 )
+  if( disk_file_write( head, 4, 1, file ) != 1 )
     return d->status = DISK_WRPART;
 
   return d->status = DISK_OK;
 }
 
 static int
-write_log( FILE *file, disk_t *d )
+disk_log_printf( compat_fd file, const char *format, ... )
+{
+  unsigned char line[128];
+  va_list args;
+  int length;
+
+  va_start( args, format );
+  length = vsnprintf( (char *)line, sizeof( line ), format, args );
+  va_end( args );
+  if( length < 0 || (size_t)length >= sizeof( line ) ) return 1;
+  return compat_file_write( file, line, (size_t)length );
+}
+
+static int
+write_log( compat_fd file, disk_t *d )
 {
   int i, j, k, del, rev;
   int h, t, s, b;
   char str[17];
 
   str[16] = '\0';
-  fprintf( file, "DISK tracks log!\n" );
-  fprintf( file, "Sides: %d, cylinders: %d\n", d->sides, d->cylinders );
+  if( disk_log_printf( file, "DISK tracks log!\n" ) ||
+      disk_log_printf( file, "Sides: %d, cylinders: %d\n", d->sides, d->cylinders ) )
+    goto write_failed;
   for( j = 0; j < d->cylinders; j++ ) {	/* ALT :) */
     for( i = 0; i < d->sides; i++ ) {
       DISK_SET_TRACK( d, i, j );
       d->i = 0;
-      fprintf( file, "\n*********\nSide: %d, cylinder: %d type: 0x%02x tlen: %5u\n",
-			i, j, d->track[-1], d->track[-3] + 256 * d->track[-2] );
+      if( disk_log_printf( file, "\n*********\nSide: %d, cylinder: %d type: 0x%02x tlen: %5u\n",
+                           i, j, d->track[-1], d->track[-3] + 256 * d->track[-2] ) )
+        goto write_failed;
       while( id_read( d, &h, &t, &s, &b ) ) {
-	fprintf( file, "  h:%d t:%d s:%d l:%d(%d)", h, t, s, b, 0x80 << b );
-	if( datamark_read( d, &del ) )
-	  fprintf( file, " %s\n", del ? "deleted" : "normal" );
-	else
-	  fprintf( file, " noDAM\n" );
+        if( disk_log_printf( file, "  h:%d t:%d s:%d l:%d(%d)", h, t, s, b, 0x80 << b ) ||
+            disk_log_printf( file, " %s\n", datamark_read( d, &del ) ?
+                             ( del ? "deleted" : "normal" ) : "noDAM" ) )
+          goto write_failed;
       }
     }
   }
-  fprintf( file, "\n***************************\nSector Data Dump:\n" );
+  if( disk_log_printf( file, "\n***************************\nSector Data Dump:\n" ) )
+    goto write_failed;
   for( j = 0; j < d->cylinders; j++ ) {	/* ALT :) */
     for( i = 0; i < d->sides; i++ ) {
       DISK_SET_TRACK( d, i, j );
       d->i = 0;
-      fprintf( file, "\n*********\nSide: %d, cylinder: %d type: 0x%02x tlen: %5u\n",
-			i, j, d->track[-1], d->track[-3] + 256 * d->track[-2] );
+      if( disk_log_printf( file, "\n*********\nSide: %d, cylinder: %d type: 0x%02x tlen: %5u\n",
+                           i, j, d->track[-1], d->track[-3] + 256 * d->track[-2] ) )
+        goto write_failed;
       rev = k = 0;
       while( id_read( d, &h, &t, &s, &b ) ) {
 	b = 0x80 << b;
-	if( datamark_read( d, &del ) )
-	  fprintf( file, "  h:%d t:%d s:%d l:%d (%s)\n", h, t, s, b,
-		   del ? "deleted" : "normal" );
-	else
-	  fprintf( file, "  h:%d t:%d s:%d l:%d (missing data)\n", h,
-		   t, s, b );
+        if( disk_log_printf( file, "  h:%d t:%d s:%d l:%d (%s)\n", h, t, s, b,
+                             datamark_read( d, &del ) ?
+                             ( del ? "deleted" : "normal" ) : "missing data" ) )
+          goto write_failed;
 	k = 0;
 	while( k < b ) {
-	  if( !( k % 16 ) )
-	    fprintf( file, "0x%08x:", k );
-	  fprintf( file, " 0x%02x", d->track[ d->i ] );
+          if( ( !( k % 16 ) && disk_log_printf( file, "0x%08x:", k ) ) ||
+              disk_log_printf( file, " 0x%02x", d->track[ d->i ] ) )
+            goto write_failed;
 	  str[ k & 0x0f ] = d->track[ d->i ] >= 32 &&
 			    d->track[ d->i ] < 127 ? d->track[ d->i ] : '.';
 	  k++;
-	  if( !( k % 16 ) )
-	    fprintf( file, " | %s\n", str );
+          if( !( k % 16 ) && disk_log_printf( file, " | %s\n", str ) )
+            goto write_failed;
 	  d->i++;
 	  if( d->i >= d->c_bpt ) {
 	    d->i = 0;
@@ -3037,40 +3277,44 @@ write_log( FILE *file, disk_t *d )
       }
     }
   }
-  fprintf( file, "\n***************************\n**Full Dump:\n" );
+  if( disk_log_printf( file, "\n***************************\n**Full Dump:\n" ) )
+    goto write_failed;
   for( j = 0; j < d->cylinders; j++ ) {	/* ALT :) */
     for( i = 0; i < d->sides; i++ ) {
       DISK_SET_TRACK( d, i, j );
       d->i = 0;
-      fprintf( file, "\n*********\nSide: %d, cylinder: %d type: 0x%02x tlen: %5u\n",
-			i, j, d->track[-1], d->track[-3] + 256 * d->track[-2] );
+      if( disk_log_printf( file, "\n*********\nSide: %d, cylinder: %d type: 0x%02x tlen: %5u\n",
+                           i, j, d->track[-1], d->track[-3] + 256 * d->track[-2] ) )
+        goto write_failed;
       k = 0;
       while( d->i < d->c_bpt ) {
-	if( !( k % 8 ) )
-	  fprintf( file, "0x%08x:", d->i );
-	fprintf( file, " 0x%04x", d->track[ d->i ] |
-		 ( bitmap_test( d->clocks, d->i ) ? 0x0c00 : 0x0000 ) |
-		 ( bitmap_test( d->fm, d->i ) ? 0x1000 : 0x0000 ) |
-		 ( bitmap_test( d->weak, d->i ) ? 0x8000 : 0x0000 ) );
-	k++;
-	if( !( k % 8 ) )
-	  fprintf( file, "\n" );
+        if( ( !( k % 8 ) && disk_log_printf( file, "0x%08x:", d->i ) ) ||
+            disk_log_printf( file, " 0x%04x", d->track[ d->i ] |
+                 ( bitmap_test( d->clocks, d->i ) ? 0x0c00 : 0x0000 ) |
+                 ( bitmap_test( d->fm, d->i ) ? 0x1000 : 0x0000 ) |
+                 ( bitmap_test( d->weak, d->i ) ? 0x8000 : 0x0000 ) ) )
+          goto write_failed;
+        k++;
+        if( !( k % 8 ) && disk_log_printf( file, "\n" ) ) goto write_failed;
 	d->i++;
       }
     }
   }
   return d->status = DISK_OK;
+
+write_failed:
+  return d->status = DISK_WRPART;
 }
 
 int
 disk_write( disk_t *d, const char *filename )
 {
-  FILE *file;
+  compat_fd file;
   const char *ext;
   size_t namelen;
   disk_position_context_t context;
 
-  if( ( file = fopen( filename, "wb" ) ) == NULL )
+  if( ( file = compat_file_open( filename, COMPAT_FILE_WRITE ) ) == NULL )
     return d->status = DISK_WRFILE;
 
   namelen = strlen( filename );
@@ -3153,11 +3397,11 @@ disk_write( disk_t *d, const char *filename )
   position_context_restore( d, &context );
 
   if( d->status != DISK_OK ) {
-    fclose( file );
+    compat_file_close( file );
     return d->status;
   }
 
-  if( fclose( file ) == -1 )
+  if( compat_file_close( file ) )
     return d->status = DISK_WRFILE;
 
   return d->status = DISK_OK;

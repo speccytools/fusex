@@ -1,6 +1,8 @@
 # Makefile.am: development automation sources
 
-EXTRA_fuse_SOURCES += \
+EXTRA_DIST += examples/lua/boot.lua hacking/lua-host.md unittests/lua_host.py
+
+EXTRA_libfuse_la_SOURCES += \
 	     automation/artifacts.c \
 	     automation/artifacts.h \
 	     automation/automation.c \
@@ -10,10 +12,12 @@ EXTRA_fuse_SOURCES += \
 	     automation/result_settings.c \
 	     automation/result_settings.h \
 	     automation/state.c \
-	     automation/state.h
+	     automation/state.h \
+	     automation/host-services.c \
+	     automation/host-services.h
 
 if ENABLE_AUTOMATION
-fuse_SOURCES += \
+libfuse_la_SOURCES += \
 	automation/artifacts.c \
 	automation/artifacts.h \
 	automation/automation.c \
@@ -23,5 +27,7 @@ fuse_SOURCES += \
 	automation/result_settings.c \
 	automation/result_settings.h \
 	automation/state.c \
-	automation/state.h
+	automation/state.h \
+	automation/host-services.c \
+	automation/host-services.h
 endif

@@ -1140,6 +1140,11 @@ static DisplayOpenGLView *instance = nil;
   return [[FuseController singleton] tapeWrite];
 }
 
+-(NSString*) saveFilename:(NSString*)title
+{
+  return [[FuseController singleton] saveFilename:title];
+}
+
 -(int) diskWrite:(int)which saveAs:(bool)saveas
 {
   return [[FuseController singleton] diskWrite:which saveAs:saveas];

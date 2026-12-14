@@ -33,6 +33,7 @@
 !include "MUI2.nsh"
 !include "Sections.nsh"
 !include "Util.nsh"
+!include "x64.nsh"
 
 ;--------------------------------
 ;General
@@ -344,6 +345,12 @@ wait_done:
 FunctionEnd
 
 Function .onInit
+!if "@host_cpu@" == "x86_64"
+  ${IfNot} ${RunningX64}
+    MessageBox MB_OK|MB_ICONSTOP "This build of FuseX requires 64-bit Windows."
+    Abort
+  ${EndIf}
+!endif
   Call CloseRunningFuse
   ; Select extensions not associated with other applications
   ${SelectUnregisteredExt} ".pzx" ${SEC_PZX}

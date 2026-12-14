@@ -41,6 +41,7 @@
 #include "compat.h"
 #include "event.h"
 #include "fuse.h"
+#include "fuse-engine.h"
 #include "menu.h"
 #include "movie.h"
 #include "machines/specplus3.h"
@@ -184,23 +185,10 @@ MENU_CALLBACK( menu_file_openextrafolders_supplementaryroms )
 
 MENU_CALLBACK( menu_file_recording_insertsnapshot )
 {
-  libspectrum_snap *snap;
-  libspectrum_error error;
-
   if( !rzx_recording ) return;
 
   ui_widget_finish();
-
-  libspectrum_rzx_stop_input( rzx );
-
-  snap = libspectrum_snap_alloc();
-
-  error = snapshot_copy_to( snap );
-  if( error ) { libspectrum_snap_free( snap ); return; }
-
-  libspectrum_rzx_add_snap( rzx, snap, 0 );
-
-  libspectrum_rzx_start_input( rzx, tstates );
+  rzx_insert_snapshot();
 }
 
 MENU_CALLBACK( menu_file_recording_rollback )
@@ -428,7 +416,7 @@ MENU_CALLBACK( menu_options_fullscreen )
 MENU_CALLBACK( menu_options_save )
 {
   ui_widget_finish();
-  settings_write_config( &settings_current );
+  fuse_engine_write_settings();
 }
 
 MENU_CALLBACK( menu_machine_profiler_start )
@@ -508,7 +496,7 @@ MENU_CALLBACK( menu_media_tape_rewind )
 MENU_CALLBACK( menu_media_tape_clear )
 {
   ui_widget_finish();
-  tape_close();
+  ui_tape_close();
 }
 
 MENU_CALLBACK( menu_media_tape_write )
@@ -549,10 +537,28 @@ MENU_CALLBACK_WITH_ACTION( menu_media_if1_rs232 )
 
 }
 
+/* Packed action numbers belong to the UI, not to controller identity. The
+   Microdrive action group (3) deliberately has no floppy controller. */
+static int
+menu_disk_controller( int group, fuse_disk_controller *controller )
+{
+  switch( group ) {
+  case 0: *controller = FUSE_DISK_CONTROLLER_PLUS3; break;
+  case 1: *controller = FUSE_DISK_CONTROLLER_BETA; break;
+  case 2: *controller = FUSE_DISK_CONTROLLER_PLUSD; break;
+  case 4: *controller = FUSE_DISK_CONTROLLER_OPUS; break;
+  case 5: *controller = FUSE_DISK_CONTROLLER_DISCIPLE; break;
+  case 6: *controller = FUSE_DISK_CONTROLLER_DIDAKTIK; break;
+  default: return 0;
+  }
+  return 1;
+}
+
 MENU_CALLBACK_WITH_ACTION( menu_media_insert_new )
 {
   int which, type;
-  ui_media_drive_info_t *drive;
+  fuse_disk_controller controller;
+  disk_drive_info_t *drive;
   
   ui_widget_finish();
 
@@ -565,10 +571,11 @@ MENU_CALLBACK_WITH_ACTION( menu_media_insert_new )
     if1_mdr_insert( which, NULL );
     break;
   default:
-    drive = ui_media_drive_find( type, which );
+    if( !menu_disk_controller( type, &controller ) ) return;
+    drive = disk_drive_find( controller, which );
     if( !drive )
       return;
-    ui_media_drive_insert( drive, NULL, 0 );
+    disk_drive_insert( drive, NULL, 0 );
     break;
   }
 }
@@ -578,7 +585,8 @@ MENU_CALLBACK_WITH_ACTION( menu_media_insert )
   char *filename;
   char title[80];
   int which, type;
-  ui_media_drive_info_t *drive = NULL;
+  fuse_disk_controller controller;
+  disk_drive_info_t *drive = NULL;
   
   action--;
   which = action & 0x0f;
@@ -591,9 +599,11 @@ MENU_CALLBACK_WITH_ACTION( menu_media_insert )
     snprintf( title, 80, "FuseX - Insert Microdrive Cartridge %i", which + 1 );
     break;
   default:
-    drive = ui_media_drive_find( type, which );
-    if( !drive )
+    if( !menu_disk_controller( type, &controller ) ||
+        !( drive = disk_drive_find( controller, which ) ) ) {
+      fuse_emulation_unpause();
       return;
+    }
     snprintf( title, sizeof(title), "FuseX - Insert %s", drive->name );
     break;
   }
@@ -605,7 +615,7 @@ MENU_CALLBACK_WITH_ACTION( menu_media_insert )
     if1_mdr_insert( which, filename );
     break;
   default:
-    ui_media_drive_insert( drive, filename, 0 );
+    disk_drive_insert( drive, filename, 0 );
     break;
   }
 
@@ -617,6 +627,7 @@ MENU_CALLBACK_WITH_ACTION( menu_media_insert )
 MENU_CALLBACK_WITH_ACTION( menu_media_eject )
 {
   int which, type;
+  fuse_disk_controller controller;
 
   ui_widget_finish();
 
@@ -629,7 +640,8 @@ MENU_CALLBACK_WITH_ACTION( menu_media_eject )
     if1_mdr_eject( which );
     break;
   default:
-    ui_media_drive_eject( type, which );
+    if( menu_disk_controller( type, &controller ) )
+      disk_drive_eject( controller, which );
     break;
   }
 }
@@ -637,6 +649,7 @@ MENU_CALLBACK_WITH_ACTION( menu_media_eject )
 MENU_CALLBACK_WITH_ACTION( menu_media_save )
 {
   int which, saveas, type;
+  fuse_disk_controller controller;
 
   ui_widget_finish();
 
@@ -650,7 +663,8 @@ MENU_CALLBACK_WITH_ACTION( menu_media_save )
     if1_mdr_save( which, saveas );
     break;
   default:
-    ui_media_drive_save( type, which, saveas );
+    if( menu_disk_controller( type, &controller ) )
+      disk_drive_save( controller, which, saveas );
     break;
   }
 }
@@ -658,6 +672,7 @@ MENU_CALLBACK_WITH_ACTION( menu_media_save )
 MENU_CALLBACK_WITH_ACTION( menu_media_flip )
 {
   int which, type, flip;
+  fuse_disk_controller controller;
   
   ui_widget_finish();
 
@@ -669,7 +684,8 @@ MENU_CALLBACK_WITH_ACTION( menu_media_flip )
   switch( type ) {
   /* No flip option for IF1 */
   default:
-    ui_media_drive_flip( type, which, flip );
+    if( menu_disk_controller( type, &controller ) )
+      disk_drive_flip( controller, which, flip );
     break;
   }
 }
@@ -677,6 +693,7 @@ MENU_CALLBACK_WITH_ACTION( menu_media_flip )
 MENU_CALLBACK_WITH_ACTION( menu_media_writeprotect )
 {
   int which, wrprot, type;
+  fuse_disk_controller controller;
 
   ui_widget_finish();
 
@@ -690,7 +707,8 @@ MENU_CALLBACK_WITH_ACTION( menu_media_writeprotect )
     if1_mdr_writeprotect( which, wrprot );
     break;
   default:
-    ui_media_drive_writeprotect( type, which, wrprot );
+    if( menu_disk_controller( type, &controller ) )
+      disk_drive_writeprotect( controller, which, wrprot );
     break;
   }
 
@@ -1108,9 +1126,9 @@ menu_check_media_changed( void )
 {
   int confirm, i;
 
-  confirm = tape_close(); if( confirm ) return 1;
+  confirm = ui_tape_close(); if( confirm ) return 1;
 
-  confirm = ui_media_drive_eject_all();
+  confirm = disk_drive_eject_all();
   if( confirm ) return 1;
 
   for( i = 0; i < 8; i++ ) {
@@ -1358,6 +1376,5 @@ menu_disciple2_detail( void )
 MENU_CALLBACK( menu_machine_didaktiksnap )
 {
   ui_widget_finish();
-  didaktik80_snap = 1;
-  event_add( 0, z80_nmi_event );
+  didaktik80_snap_button();
 }

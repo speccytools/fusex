@@ -72,6 +72,7 @@ typedef struct fuse_machine_info {
   spectrum_raminfo ram; /* How do we access memory, and what's currently
 			   paged in */
 
+  libspectrum_byte (*unattached_port_for_port)( libspectrum_word port );
   spectrum_unattached_port_fn unattached_port; /* What to return if we read
 						  from a port which isn't
 						  attached to anything */
@@ -103,7 +104,7 @@ int machine_get_type( const char* id );
 fuse_machine_info *machine_get_machine_info( const char *id );
 
 int machine_load_rom_bank_from_buffer( memory_page* bank_map, int page_num,
-  unsigned char *buffer, size_t length, int custom );
+  const unsigned char *buffer, size_t length, int custom );
 int machine_load_rom_bank( memory_page* bank_map, int page_num,
   const char *filename, const char *fallback, size_t expected_length );
 int machine_load_rom_bank_with_sizes( memory_page *bank_map, int page_num,

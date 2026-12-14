@@ -30,13 +30,11 @@
 #include "display.h"
 #include "debugger/gdbserver.h"
 #include "display_internal.h"
-#include "infrastructure/startup_manager.h"
 #include "machine.h"
 #include "movie.h"
 #include "peripherals/scld.h"
 #include "rectangle.h"
 #include "settings.h"
-#include "ui/ui.h"
 #include "ui/uidisplay.h"
 
 /* Set once we have initialised the UI */
@@ -62,13 +60,10 @@ libspectrum_word display_attr_start[ DISPLAY_HEIGHT ];
 static int display_redraw_all;
 
 int
-display_init( int *argc, char ***argv )
+display_init( void )
 {
   int i, j, k, y;
   int error;
-
-  if( ui_init( argc, argv ) )
-    return 1;
 
   display_dirty_init();
 
@@ -89,29 +84,19 @@ display_init( int *argc, char ***argv )
 
   display_refresh_all();
 
-  error = display_border_init(); if( error ) return error;
+  error = display_border_init();
+  if( error ) {
+    display_end();
+    return 1;
+  }
 
   return 0;
 }
 
-static int
-display_init_wrapper( void *context )
-{
-  display_startup_context *typed_context =
-    (display_startup_context *)context;
-
-  return display_init( typed_context->argc, typed_context->argv );
-}
-
 void
-display_register_startup( display_startup_context *context )
+display_end( void )
 {
-  /* The Wii has an explicit call to display_init for now */
-#ifndef GEKKO
-  startup_manager_register_no_dependencies( STARTUP_MANAGER_MODULE_DISPLAY,
-                                            display_init_wrapper, context,
-                                            NULL );
-#endif                          /* #ifndef GEKKO */
+  display_border_end();
 }
 
 /* Send the updated screen to the UI-specific code */
