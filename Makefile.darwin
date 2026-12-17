@@ -169,7 +169,8 @@ libspectrum:
 libfusex: libspectrum
 	@echo "Building libfusex..."
 	# Autotools VPATH can reuse in-tree Windows objects as macOS dependencies.
-	@find . -path ./3rdparty -prune -o -type d -name build -prune -o -type f -name '*.o' -exec rm -f {} +
+	@find . -path ./3rdparty -prune -o -path ./fusepb -prune -o \
+		-type d -name build -prune -o -type f -name '*.o' -exec rm -f {} +
 	./autogen.sh
 	@rm -rf "$(LIBFUSEX_BUILD_DIR)"
 	@mkdir -p $(LIBFUSEX_BUILD_DIR)
@@ -180,11 +181,14 @@ libfusex: libspectrum
 		--with-audio-driver=null --without-png && \
 	$(MAKE)
 
-# Xcode calls this phase on every build. Bootstrap the complete autotools build
-# when necessary, then use its generated Makefile for fast incremental rebuilds.
+# An existing build can predate new Automake helpers or a libspectrum upgrade.
+# Re-run autogen and configure for those changes, keeping source edits incremental.
 libfusex-xcode:
-	@if [ ! -f "$(LIBSPECTRUM_PREFIX)/lib/pkgconfig/libspectrum.pc" ] || \
-	    [ ! -f "$(LIBFUSEX_BUILD_DIR)/Makefile" ]; then \
+	@if [ ! -f ar-lib ] || \
+	    [ ! -f "$(LIBSPECTRUM_PREFIX)/lib/pkgconfig/libspectrum.pc" ] || \
+	    [ "$(LIBSPECTRUM_DIR)/configure.ac" -nt "$(LIBSPECTRUM_BUILD_DIR)/config.status" ] || \
+	    [ ! -f "$(LIBFUSEX_BUILD_DIR)/Makefile" ] || \
+	    [ configure.ac -nt "$(LIBFUSEX_BUILD_DIR)/config.status" ]; then \
 		$(MAKE) -f Makefile.darwin libfusex; \
 	else \
 		$(MAKE) -C "$(LIBFUSEX_BUILD_DIR)" libfusex.dylib; \
