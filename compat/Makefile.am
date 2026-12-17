@@ -25,20 +25,20 @@ noinst_HEADERS += compat/getopt.h compat/wait.h
 if BUILD_SPECTRANET
 noinst_HEADERS += compat/tls.h compat/vault.h compat/unix/vault_native.h
 if COMPAT_DARWIN
-fuse_SOURCES += compat/unix/vault_profile.c compat/darwin/vault.c compat/darwin/tls_backend.c
-fuse_LDADD += $(DARWIN_SECURITY_LIBS)
+libfuse_la_SOURCES += compat/unix/vault_profile.c compat/darwin/vault.c compat/darwin/tls_backend.c
+FUSE_CORE_LIBS += $(DARWIN_SECURITY_LIBS)
 else
 if COMPAT_WIN32
-fuse_SOURCES += compat/win32/vault.c compat/win32/tls_backend.c
-fuse_LDADD += -lcrypt32
+libfuse_la_SOURCES += compat/win32/vault.c compat/win32/tls_backend.c
+FUSE_CORE_LIBS += -lcrypt32
 else
-fuse_SOURCES += compat/unix/tls_backend.c
+libfuse_la_SOURCES += compat/unix/tls_backend.c
 if HAVE_VAULT_SECRET_SERVICE
-fuse_SOURCES += compat/unix/vault_profile.c compat/linux/vault.c
+libfuse_la_SOURCES += compat/unix/vault_profile.c compat/linux/vault.c
 AM_CPPFLAGS += $(VAULT_SECRET_CFLAGS)
-fuse_LDADD += $(VAULT_SECRET_LIBS)
+FUSE_CORE_LIBS += $(VAULT_SECRET_LIBS)
 else
-fuse_SOURCES += compat/vault_unavailable.c
+libfuse_la_SOURCES += compat/vault_unavailable.c
 endif
 endif
 endif
