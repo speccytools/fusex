@@ -84,7 +84,14 @@ libfuse_la_SOURCES += \
                 peripherals/nic/engines/engine_fs.c \
                 peripherals/nic/controller_job.c \
                 peripherals/nic/controller_job.h \
+                peripherals/nic/spectranext.h \
+                peripherals/nic/spectranext_controller.h \
                 peripherals/nic/spectranext_controller_layout.h \
+                peripherals/nic/engines/image.c \
+                peripherals/nic/engines/zip.c \
+                peripherals/nic/engines/binary_io.h \
+                peripherals/nic/engines/vendor/stb_image.h \
+                peripherals/nic/engines/vendor/README.txt \
                 peripherals/nic/engines/cp.c \
                 peripherals/nic/engines/engine_utf8.c \
                 peripherals/nic/engines/json.c \
@@ -119,11 +126,25 @@ libfuse_la_SOURCES += \
                 3rdparty/lwip/src/core/ipv4/ip4.c \
                 3rdparty/lwip/src/core/ipv4/ip4_addr.c \
                 peripherals/nic/spectranext_controller.c \
+                peripherals/nic/vault_gate.h \
+                peripherals/nic/vault_host.h \
+                peripherals/nic/vault/key_vault.h \
+                peripherals/nic/vault/vault_session.h \
+                peripherals/nic/vault/vendor/monocypher.h \
+                peripherals/nic/vault/vendor/monocypher-ed25519.h \
+                peripherals/nic/vault/vendor/LICENCE.md \
+                peripherals/nic/vault_gate.c \
+                peripherals/nic/vault_host.c \
+                peripherals/nic/vault/key_vault.c \
+                peripherals/nic/vault/vault_session.c \
+                peripherals/nic/vault/vendor/monocypher.c \
+                peripherals/nic/vault/vendor/monocypher-ed25519.c \
                 peripherals/nic/spectranext_stdout.c \
                 peripherals/fs/xfs.c \
                 peripherals/fs/xfs_compat.c \
                 peripherals/fs/xfs_worker.c \
                 peripherals/fs/xfs_fs.c \
+                peripherals/fs/vault_guest_path.h \
                 peripherals/fs/xfs_overlay.c \
                 peripherals/fs/xfs_romfs.c \
                 peripherals/fs/ramfs.c \
@@ -138,6 +159,8 @@ libfuse_la_SOURCES += \
 endif
 
 noinst_HEADERS += \
+                  peripherals/http/http_cookie.h \
+                  peripherals/http/http_connection.h \
                   peripherals/nic/match.h \
                   peripherals/nic/match_compat.h \
                   peripherals/nic/match_layout.h \

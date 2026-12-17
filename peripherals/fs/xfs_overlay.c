@@ -6,6 +6,13 @@
 
 #define XFS_OVERLAY_INITIAL_READDIR_CAPACITY 8u
 
+static uint8_t tmp_cleaned_layers;
+
+void xfs_overlay_reset_tmp(void)
+{
+    tmp_cleaned_layers = 0;
+}
+
 typedef struct
 {
     const xfs_overlay_layer_config_t* config;
@@ -110,6 +117,23 @@ static int16_t overlay_mount(const struct xfs_engine_t* engine, const char* host
         {
             layer->mount.engine = layer_config->engine;
             overlay->layer_count++;
+            /* Boot cleanup is lazy: storage may not be available until mount.
+             * Ordinary unmount/remount must not erase a running app's files. */
+            if (config == &xfs_default_overlay && overlay_layer_available(layer)
+                && !(tmp_cleaned_layers & (1u << i)))
+            {
+                err = xfs_compat_clear_tmp(&layer->mount);
+                if (err != XFS_ERR_OK)
+                {
+                    for (uint8_t j = 0; j < overlay->layer_count; ++j)
+                        if (overlay->layers[j].config->engine->unmount)
+                            overlay->layers[j].config->engine->unmount(
+                                overlay->layers[j].config->engine, &overlay->layers[j].mount);
+                    free(overlay);
+                    return err;
+                }
+                tmp_cleaned_layers |= (1u << i);
+            }
         }
         else if (first_error == XFS_ERR_NOENT)
         {
@@ -125,6 +149,10 @@ static int16_t overlay_mount(const struct xfs_engine_t* engine, const char* host
 
     int default_layer = overlay_layer_index_for_config(overlay, config->default_layer);
     overlay->default_layer = &overlay->layers[default_layer >= 0 ? (uint8_t)default_layer : (overlay->layer_count - 1)];
+    /* Creation uses the same layer as later writes, including USB fallback. */
+    xfs_overlay_layer_t *writable = overlay_write_layer(overlay);
+    if (writable && writable->config->engine->mkdir)
+        writable->config->engine->mkdir(&writable->mount, "/tmp");
     out_mount->mount_data = overlay;
     XFS_DEBUG("overlay: mount success layers=%u default=%p\n", overlay->layer_count,
         (void*)overlay->default_layer);
@@ -171,35 +199,9 @@ static int16_t overlay_stats(const struct xfs_engine_mount_t* mount, struct xfs_
         return XFS_ERR_INVAL;
 
     memset(stats, 0, sizeof(*stats));
-    bool found = false;
-    for (uint8_t i = 0; i < overlay->layer_count; ++i)
-    {
-        xfs_overlay_layer_t* layer = &overlay->layers[i];
-        if (!overlay_layer_available(layer) || !layer->config->engine->stats)
-            continue;
-
-        struct xfs_stats child;
-        if (layer->config->engine->stats(&layer->mount, &child) != XFS_ERR_OK)
-            continue;
-
-        found = true;
-        if (child.total_known && (!stats->total_known || child.total_bytes > stats->total_bytes))
-        {
-            stats->total_known = 1;
-            stats->total_bytes = child.total_bytes;
-        }
-        if (child.used_known && (!stats->used_known || child.used_bytes > stats->used_bytes))
-        {
-            stats->used_known = 1;
-            stats->used_bytes = child.used_bytes;
-        }
-        if (child.free_known && (!stats->free_known || child.free_bytes > stats->free_bytes))
-        {
-            stats->free_known = 1;
-            stats->free_bytes = child.free_bytes;
-        }
-    }
-    return found ? XFS_ERR_OK : XFS_ERR_NOATTR;
+    xfs_overlay_layer_t* layer = overlay_write_layer(overlay);
+    if (!layer || !layer->config->engine->stats) return XFS_ERR_NOATTR;
+    return layer->config->engine->stats(&layer->mount, stats);
 }
 
 static bool overlay_is_system_dir(const xfs_overlay_mount_t* overlay, const char* path)

@@ -44,9 +44,105 @@
 
 #define MESSAGE_MAX_LENGTH 256
 
+#ifdef BUILD_SPECTRANET
+#import "DisplayOpenGLView.h"
+#include "peripherals/nic/vault_gate.h"
+
+/* Sheet state belongs to AppKit. Only a granted, bounded field value crosses
+ * back to the signed request. Ordinary emulation and reset stay responsive. */
+static NSAlert *inputAlert;
+static uint64_t displayedRequest;
+
+static void open_key_sheet(uint64_t request, const char *name, const char *description, unsigned capacity)
+{
+  NSString *keyName = [NSString stringWithUTF8String:name];
+  NSString *instructions = [NSString stringWithUTF8String:description];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NSWindow *parent = [[DisplayOpenGLView instance] window];
+    if (!parent || [parent attachedSheet]) {
+      vault_gate_finish_input(request, NULL, 0);
+      return;
+    }
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    inputAlert = alert;
+    displayedRequest = request;
+    [alert setMessageText:@"Enter a value"];
+    NSString *message = @"Save a value under “%@” in the Spectranext Vault and share it with the running program.";
+    [alert setInformativeText:[NSString stringWithFormat:message, keyName]];
+    NSButton *give = [alert addButtonWithTitle:@"Save and use"];
+    [give setEnabled:NO];
+    [[alert addButtonWithTitle:@"Cancel"] setKeyEquivalent:@"\e"];
+
+    NSTextField *field = [[[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 340, 24)] autorelease];
+    [field setPlaceholderString:@"Type or paste a value"];
+    [field setAccessibilityLabel:@"Value"];
+    [[field cell] setUsesSingleLineMode:YES];
+    if (instructions.length) {
+      NSTextField *help = [NSTextField wrappingLabelWithString:instructions];
+      NSMutableAttributedString *text = [[[NSMutableAttributedString alloc]
+        initWithString:instructions attributes:@{NSFontAttributeName:help.font}] autorelease];
+      NSDataDetector *links = [NSDataDetector dataDetectorWithTypes:NSTextCheckingTypeLink error:NULL];
+      for (NSTextCheckingResult *link in [links matchesInString:instructions options:0 range:NSMakeRange(0,instructions.length)]) {
+        NSString *visible = [instructions substringWithRange:link.range];
+        if ([visible hasPrefix:@"https://"] && link.URL.host.length)
+          [text addAttribute:NSLinkAttributeName value:link.URL range:link.range];
+      }
+      [help setSelectable:YES];
+      [help setAllowsEditingTextAttributes:YES];
+      [help setAttributedStringValue:text];
+      CGFloat height = ceil([[help cell] cellSizeForBounds:NSMakeRect(0,0,340,CGFLOAT_MAX)].height);
+      [help setFrame:NSMakeRect(0,32,340,height)];
+      NSView *accessory = [[[NSView alloc] initWithFrame:NSMakeRect(0,0,340,32+height)] autorelease];
+      [accessory addSubview:help];
+      [accessory addSubview:field];
+      [alert setAccessoryView:accessory];
+    } else {
+      [alert setAccessoryView:field];
+    }
+    [[alert window] setInitialFirstResponder:field];
+
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    id observer = [center addObserverForName:NSControlTextDidChangeNotification object:field
+      queue:nil usingBlock:^(NSNotification *note) {
+        NSString *text = [field stringValue];
+        NSCharacterSet *invalid = [[NSCharacterSet characterSetWithRange:NSMakeRange(32,95)] invertedSet];
+        [give setEnabled:[text length] > 0 && [text length] <= capacity &&
+                         [text rangeOfCharacterFromSet:invalid].location == NSNotFound];
+      }];
+    [alert beginSheetModalForWindow:parent completionHandler:^(NSModalResponse result) {
+      [center removeObserver:observer];
+      if (result == NSAlertFirstButtonReturn) {
+        NSString *text = [field stringValue];
+        vault_gate_finish_input(request, (const uint8_t *)[text UTF8String], (unsigned)[text length]);
+      } else {
+        vault_gate_finish_input(request, NULL, 0);
+      }
+      [field setStringValue:@""];
+      if (displayedRequest == request) {
+        displayedRequest = 0;
+        inputAlert = nil;
+      }
+    }];
+  });
+}
+
+static void close_key_sheet(uint64_t request)
+{
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (displayedRequest == request) {
+      NSWindow *sheet = [inputAlert window];
+      [[sheet sheetParent] endSheet:sheet returnCode:NSModalResponseCancel];
+    }
+  });
+}
+#endif
+
 int 
 ui_init( int *argc, char ***argv )
 {
+#ifdef BUILD_SPECTRANET
+  vault_gate_set_input_ui(open_key_sheet, close_key_sheet);
+#endif
   ui_mouse_present = 1;
 
   return 0;

@@ -25,10 +25,14 @@
 
 #include <mbedtls/ssl.h>
 #include <mbedtls/error.h>
+#include "compat/tls.h"
 
 typedef struct tls_socket_t {
   mbedtls_ssl_context ssl;           /* SSL context */
   mbedtls_ssl_config conf;            /* SSL configuration */
+  compat_tls_trust trust;
+  unsigned char ip[16];
+  size_t ip_length;
   compat_socket_t fd;                 /* Underlying POSIX socket */
   int handshake_complete;             /* Flag for handshake status */
   int has_pending_data;               /* Flag indicating more data available after read */
@@ -36,11 +40,9 @@ typedef struct tls_socket_t {
 
 /* Allocate and initialize a TLS socket from a POSIX socket */
 /**
- * Allocate/configure mbedTLS around an already connected fd. hostname may be
- * NULL or a borrowed NUL-terminated SNI name/address. Return a wrapper or NULL
+ * Allocate/configure mbedTLS around an already connected fd. hostname is the expected server name or IP address. Return a wrapper or NULL
  * on failure; does not handshake. fd remains caller-owned even on success.
- * Free the wrapper with tls_socket_free and close fd separately. Certificate
- * verification is currently disabled pending system/Mozilla trust integration.
+ * Free the wrapper with tls_socket_free and close fd separately.
  */
 tls_socket_t* tls_socket_alloc( compat_socket_t fd, const char *hostname );
 

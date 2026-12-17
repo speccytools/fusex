@@ -108,6 +108,7 @@ typedef enum keyboard_key_name {
 } keyboard_key_name;
 
 void keyboard_register_startup( void );
+libspectrum_byte keyboard_read_physical( libspectrum_byte porth );
 libspectrum_byte keyboard_read( libspectrum_byte porth );
 void keyboard_press(keyboard_key_name key);
 int keyboard_state( keyboard_key_name key );

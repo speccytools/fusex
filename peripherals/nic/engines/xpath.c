@@ -142,6 +142,73 @@ static int xpath_eval_to_le_columns(
     return rc;
 }
 
+
+/* Decode an embedded HTML fragment without another filesystem/engine round trip. */
+static void xpath_html_text(xmlXPathParserContextPtr parser, int nargs)
+{
+    if (nargs != 1) { xmlXPathSetArityError(parser); return; }
+    xmlChar *source = xmlXPathPopString(parser);
+    if (!source) { xmlXPathSetTypeError(parser); return; }
+    xmlChar *text = NULL;
+    if (*source) {
+        htmlDocPtr fragment = htmlReadMemory((const char *)source, xmlStrlen(source),
+            NULL, NULL, HTML_PARSE_NONET | HTML_PARSE_NOERROR | HTML_PARSE_NOWARNING);
+        if (fragment) {
+            xmlNodePtr root = xmlDocGetRootElement(fragment);
+            if (root) text = xmlNodeGetContent(root);
+            xmlFreeDoc(fragment);
+        }
+    }
+    xmlFree(source);
+    xmlXPathReturnString(parser, text ? text : xmlStrdup(BAD_CAST ""));
+}
+
+/* Row-major records: one count, then one string per requested field per node.
+ * XPath string conversion preserves missing fields as empty strings. */
+static int xpath_write_records(xmlXPathContextPtr ctx, const char *selector,
+    int columns, char **expressions, struct xfs_engine_mount_t *ram,
+    struct xfs_handle_t *out_h, char *val_buf, size_t val_sz)
+{
+    xmlXPathObjectPtr rows = xmlXPathEvalExpression(BAD_CAST selector, ctx);
+    if (!rows) return XPATH_ENGINE_ERR_XPATH;
+    if (rows->type != XPATH_NODESET) {
+        xmlXPathFreeObject(rows); return XPATH_ENGINE_ERR_NON_SCALAR;
+    }
+    xmlXPathCompExprPtr compiled[ENGINE_MAX_ARGS] = {0};
+    int rc = 0;
+    int column;
+    for (column = 0; column < columns; column++) {
+        compiled[column] = xmlXPathCompile(BAD_CAST expressions[column]);
+        if (!compiled[column]) { rc = XPATH_ENGINE_ERR_XPATH; break; }
+    }
+    int count = rows->nodesetval ? rows->nodesetval->nodeNr : 0;
+    if (!rc) {
+        snprintf(val_buf, val_sz, "%d", count);
+        rc = engine_fs_write_le_string(ram, out_h, val_buf) ? XPATH_ENGINE_ERR_OPEN : 0;
+    }
+    for (int row = 0; !rc && row < count; row++) {
+        ctx->node = rows->nodesetval->nodeTab[row];
+        ctx->contextSize = count; ctx->proximityPosition = row + 1;
+        for (int field = 0; !rc && field < columns; field++) {
+            xmlXPathObjectPtr value = xmlXPathCompiledEval(compiled[field], ctx);
+            if (!value) { rc = XPATH_ENGINE_ERR_XPATH; break; }
+            xmlChar *text = xmlXPathCastToString(value);
+            if (!text) rc = XPATH_ENGINE_ERR_OPEN;
+            else {
+                snprintf(val_buf, val_sz, "%s", (const char *)text);
+                engine_utf8_fold(val_buf, val_sz);
+                if (engine_fs_write_le_string(ram, out_h, val_buf)) rc = XPATH_ENGINE_ERR_OPEN;
+                xmlFree(text);
+            }
+            xmlXPathFreeObject(value);
+        }
+    }
+    for (int cleanup_column = 0; cleanup_column < columns; cleanup_column++)
+        if (compiled[cleanup_column]) xmlXPathFreeCompExpr(compiled[cleanup_column]);
+    xmlXPathFreeObject(rows);
+    return rc;
+}
+
 int engine_xpath_call(const char *input_file, const char *output_file, int argc, char *argv[])
 {
     int rc = 0;
@@ -150,6 +217,12 @@ int engine_xpath_call(const char *input_file, const char *output_file, int argc,
         SNX_CTRL_DEBUG("snx: xpath: invalid argc=%d\n", argc);
         return XPATH_ENGINE_ERR_XPATH;
     }
+
+    const int xml_mode = !strcmp(argv[1], "--xml");
+    if (xml_mode && argc < 3) return XPATH_ENGINE_ERR_XPATH;
+    const int first = xml_mode ? 2 : 1;
+    const int records = !strcmp(argv[first], "--each");
+    if (records && argc < first + 3) return XPATH_ENGINE_ERR_XPATH;
 
     if (engine_xpath_init() != 0)
         return XPATH_ENGINE_ERR_OPEN;
@@ -172,16 +245,16 @@ int engine_xpath_call(const char *input_file, const char *output_file, int argc,
     char *val_buf = NULL;
     int out_open = 0;
 
-    if (engine_fs_open_read(mount_index, path_in, &in_h, &in_mnt) != 0)
+    if ((rc = engine_fs_open_read(mount_index, path_in, &in_h, &in_mnt)) != 0)
     {
         SNX_CTRL_DEBUG("snx: xpath: open read failed mount=%d path='%s'\n", mount_index, path_in);
-        return XPATH_ENGINE_ERR_OPEN;
+        return rc == ENGINE_FS_RATE_LIMIT ? rc : XPATH_ENGINE_ERR_OPEN;
     }
 
-    if (engine_fs_read_entire(in_mnt, &in_h, &buf, &raw_len) != 0)
+    if ((rc = engine_fs_read_entire(in_mnt, &in_h, &buf, &raw_len)) != 0)
     {
         SNX_CTRL_DEBUG("snx: xpath: read failed path='%s'\n", path_in);
-        rc = XPATH_ENGINE_ERR_OPEN;
+        rc = rc == ENGINE_FS_RATE_LIMIT ? rc : XPATH_ENGINE_ERR_OPEN;
         goto cleanup;
     }
 
@@ -192,7 +265,10 @@ int engine_xpath_call(const char *input_file, const char *output_file, int argc,
     }
     buf[raw_len] = '\0';
 
-    doc = htmlReadMemory((const char *)buf, (int)raw_len, input_file, NULL, HTML_PARSE_RECOVER | HTML_PARSE_NOERROR | HTML_PARSE_NOWARNING);
+    if (xml_mode)
+        doc = xmlReadMemory((const char *)buf, (int)raw_len, input_file, NULL,
+                            XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
+    else doc = htmlReadMemory((const char *)buf, (int)raw_len, input_file, NULL, HTML_PARSE_RECOVER | HTML_PARSE_NOERROR | HTML_PARSE_NOWARNING);
     if (!doc)
     {
         SNX_CTRL_DEBUG("snx: xpath: HTML parse failed bytes=%zu\n", raw_len);
@@ -227,8 +303,15 @@ int engine_xpath_call(const char *input_file, const char *output_file, int argc,
         goto cleanup;
     }
     xpath_register_namespaces(ctx, (xmlDocPtr)doc);
+    xmlXPathRegisterFunc(ctx, BAD_CAST "html-text", xpath_html_text);
+    if (records) {
+        rc = xpath_write_records(ctx, argv[first + 1], argc - first - 2,
+            argv + first + 2, &ram, &out_h, val_buf, 4096u);
+        xmlXPathFreeContext(ctx);
+        goto cleanup;
+    }
 
-    for (int pi = 1; pi < argc; pi++)
+    for (int pi = xml_mode ? 2 : 1; pi < argc; pi++)
     {
         SNX_CTRL_DEBUG("snx: xpath: expr[%d]='%s'\n", pi - 1, argv[pi]);
         const int er = xpath_eval_to_le_columns(ctx, argv[pi], &ram, &out_h, val_buf, 4096u);

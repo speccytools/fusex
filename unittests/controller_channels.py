@@ -7,6 +7,7 @@ import struct
 import tempfile
 import threading
 import time
+from im1_runtime import Processor
 
 PAYLOAD = bytes(range(256)) * 4096
 started = threading.Event()
@@ -49,9 +50,20 @@ def main():
         lib.spectranet_ram_page.argtypes = (ctypes.c_uint8,)
         lib.spectranet_ram_page.restype = ctypes.POINTER(ctypes.c_uint8)
         args = [b'fusex', b'--machine=48', b'--spectranet', b'--no-spectranet-disable', b'--no-banner']
+        if os.environ.get('FUSEX_ROM_DIR'):
+            args.append(('--rom-dir='+os.environ['FUSEX_ROM_DIR']).encode())
         assert lib.fuse_init(len(args), (ctypes.c_char_p * len(args))(*args)) == 0
         try:
             for _ in range(400): lib.spectrum_do_frame()
+            # The boot menu also polls channel 0. Give this test sole mailbox
+            # ownership while keeping the Z80 running for responsiveness checks.
+            lib.writebyte.argtypes = (ctypes.c_uint16, ctypes.c_uint8)
+            for address, value in enumerate((0xf3, 0x18, 0xfe), 0x8000):
+                lib.writebyte(address, value)
+            cpu = Processor.in_dll(lib, 'z80')
+            cpu.pc.word = 0x8000
+            cpu.iff1 = cpu.iff2 = cpu.halted = 0
+            lib.controller_job_cancel_and_wait()
             controller = (ctypes.c_uint8 * 4096).in_dll(lib, 'spectranext_controller')
             xfs = (ctypes.c_uint8 * 4096).in_dll(lib, 'xfs_registers')
             base = (ctypes.c_char * 512).in_dll(lib, 'xfs_base_path').value.decode()
@@ -77,7 +89,7 @@ def main():
                 assert status(channel) == expected, (channel, status(channel))
                 return frames
             def engine(channel, source, output, operation='cp'):
-                submit(channel, 6, struct.pack('<128s128s256s', source.encode(), output.encode(), operation.encode()))
+                submit(channel, 22, struct.pack('<512s128s256s', source.encode(), output.encode(), operation.encode()))
             def read(channel, page, offset, count=512):
                 submit(channel, 8, struct.pack('<128sIBHI', b'/seed.bin', 0, page, offset, count))
             def mount():
@@ -100,7 +112,18 @@ def main():
                 assert open(os.path.join(base, f'range{channel}.bin'), 'rb').read() == PAYLOAD[100:100 + 65536]
                 for operation in ('not-an-engine', 'lz4'):
                     engine(channel, '0:seed.bin', '', operation); wait(channel, 1)
-                    assert ctypes.c_int8(controller[start + 512]).value == -1
+                    assert ctypes.c_int8(controller[start + 896]).value == -1
+            # Old binaries retain command 6 and the 128/128/256 layout.
+            for channel in range(2):
+                start = 0xc00 if channel else 0x800
+                for command,fmt,result_offset in [(6,'<128s128s256s',512),(22,'<512s128s256s',896),(6,'<128s128s256s',512)]:
+                    name=f'compat-{channel}-{command}.bin'
+                    submit(channel,command,struct.pack(fmt,b'0:seed.bin',name.encode(),b'cp 2 31'));wait(channel)
+                    assert controller[start+result_offset]==0
+                    assert open(os.path.join(base,name),'rb').read()==PAYLOAD[2:33]
+                    submit(channel,command,struct.pack(fmt,b'0:seed.bin',b'',b'unknown'));wait(channel,1)
+                    assert ctypes.c_int8(controller[start+result_offset]).value==-1
+            print('PASS: legacy and new layouts interleave on both channels')
             print('PASS: both channels dispatch status, scan/AP, DNS, XFS_READ, ranged enginecalls and errors')
             mount()
             for background in range(2):
@@ -109,11 +132,11 @@ def main():
                 engine(background, '3:slow', 'slow.bin')
                 assert started.wait(2)
                 assert status(background) == 0xff
-                original = bytes(controller[(0xc00 if background else 0x800):][:512])
+                original = bytes(controller[(0xc00 if background else 0x800):][:896])
                 # Busy writes must not corrupt worker-owned arguments or finish it early.
                 submit(background, 0, b'corrupt')
                 assert status(background) == 0xff
-                assert bytes(controller[(0xc00 if background else 0x800):][:512]) == original
+                assert bytes(controller[(0xc00 if background else 0x800):][:896]) == original
                 for _ in range(10):
                     read(foreground, 0xd0, 0, 8192); wait(foreground)
                     assert bytes(lib.spectranet_ram_page(0xd0)[:4096]) == PAYLOAD[:4096]

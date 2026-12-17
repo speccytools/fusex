@@ -378,7 +378,7 @@ w5100_socket_connect( nic_w5100_t *self, nic_w5100_socket_t *socket )
       uint32_t ipv4_host = ntohl( sa.sin_addr.s_addr );
       const char *hostname = dns_resolve_hostname( ipv4_host );
       
-      socket->tls_socket = tls_socket_alloc( socket->fd, hostname );
+      socket->tls_socket = tls_socket_alloc( socket->fd, hostname && *hostname ? hostname : inet_ntoa( sa.sin_addr ) );
       if( !socket->tls_socket ) {
         nic_w5100_error( UI_ERROR_ERROR,
           "w5100: failed to allocate TLS socket for socket %d\n", socket->id );

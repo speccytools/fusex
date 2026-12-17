@@ -45,6 +45,8 @@ def main():
             b"--no-spectranet-disable", b"--divmmc",
             b"--divmmc-write-protect", f"--divmmc-rom={divmmc_rom}".encode(),
             b"--no-banner"]
+    if os.environ.get('FUSEX_ROM_DIR'):
+        args.append(('--rom-dir='+os.environ['FUSEX_ROM_DIR']).encode())
     argv = (ctypes.c_char_p * len(args))(*args)
     if lib.fuse_init(len(args), argv):
         raise RuntimeError("fuse_init failed")

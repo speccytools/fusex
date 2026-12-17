@@ -59,6 +59,7 @@ pkgdata_DATA += $(ROMS)
 
 EXTRA_DIST += \
               $(ROMS) \
+              roms/vault_trust.h \
               roms/README.copyright \
               roms/spectranext-launcher/boot.zx \
               roms/spectranext-launcher/launcher.bin

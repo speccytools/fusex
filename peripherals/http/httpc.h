@@ -39,6 +39,8 @@ typedef int (*httpc_callback)(void *param, unsigned char *buf, size_t length, si
 struct httpc_options;
 typedef struct httpc_options httpc_options_t;
 
+struct http_cookie_jar;
+
 struct httpc_options { /* Note that get/put/etcetera functions can *write* to this structure */
 	allocator_fn allocator;
 
@@ -63,7 +65,6 @@ struct httpc_options { /* Note that get/put/etcetera functions can *write* to th
 	/** Log fmt/ap to file. Arguments are borrowed; return the backend logger
 	 * result (negative on error). Must not change socket or request ownership. */
 	int (*logger)(httpc_options_t *os, void *file, const char *fmt, va_list ap);
-
 	/** Optional retry cancellation hook: nonzero aborts before retry, zero allows
 	 * retry. os is borrowed; used to avoid replaying non-idempotent POST requests. */
 	int (*should_abort)(httpc_options_t *os);
@@ -80,6 +81,11 @@ struct httpc_options { /* Note that get/put/etcetera functions can *write* to th
 	char **argv;      /* custom headers; appended to the HTTP request */
 
 	void *context;    /* For your use, feel free to fill with good thoughts and positive affirmations */
+	struct http_cookie_jar *cookies;
+	/* Filesystem-only transport pooling. Fresh parser/options for every request.
+	 * Internal lease fields are owned by the socket backend, never by callers. */
+	unsigned keepalive, connection_reusable, connection_reused;
+	void *connection_lease;
 	int response;     /* HTTP response code; set after the header is retrieved. */
 };
 
@@ -94,7 +100,6 @@ enum {
 struct httpc;
 typedef struct httpc httpc_t;
 
-/* all functions: return negative on failure, zero or positive on success */
 /**
  * Run GET for NUL-terminated url using configured backend a. Deliver response
  * body chunks to fn(param); buffers are borrowed for each callback. Return
@@ -116,6 +121,17 @@ HTTPC_API int httpc_put(httpc_options_t *a, const char *url, httpc_callback fn, 
  * and callback state valid across enabled NON_BLOCKING/REUSE operations.
  */
 HTTPC_API int httpc_post(httpc_options_t *a, const char *url, httpc_callback fn, void *param); /* fn should return size, 0 on stop, -1 on failure */
+/**
+ * Perform one blocking POST with separate upload snd(snd_param) and download
+ * rcv(rcv_param) callbacks. Buffers are borrowed during each callback. a/url
+ * must be non-NULL; a->state must be empty and NON_BLOCKING/REUSE disabled.
+ * No redirects or automatic retries: caller owns idempotency. Return transport/
+ * parser result, with HTTP status (including 4xx/5xx) separately in a->response.
+ */
+/* Single-attempt GET with caller headers; never forward credentials on redirect. */
+HTTPC_API int httpc_get_exchange(httpc_options_t *a, const char *url, httpc_callback rcv, void *param);
+HTTPC_API int httpc_post_exchange(httpc_options_t *a, const char *url,
+    httpc_callback snd, void *snd_param, httpc_callback rcv, void *rcv_param);
 /**
  * Blocking GET into caller-owned buffer of initial *length capacity. On
  * HTTPC_OK set *length to bytes stored; otherwise it is zero. No implicit NUL
@@ -173,9 +189,6 @@ HTTPC_API int httpc_end_session(httpc_options_t *a);
  */
 HTTPC_API int httpc_tests(httpc_options_t *a);
 
-/* You provide these functions and populate 'httpc_options_t' with them when porting to a new platform 
- * (i.e. Not Unix or Windows) - return negative on failure, zero (HTTPC_OK) on success, and for 
- * open/close/read/write return HTTPC_YIELD if you want the client to yield to its' caller. */
 /**
  * Platform hook: open domain:port (host-order port), optionally TLS when
  * use_ssl!=0, using socketopts. On completion write an owned handle to *socket;

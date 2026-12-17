@@ -983,6 +983,15 @@ fi
 AM_CONDITIONAL(BUILD_SPECTRANET, test "$build_spectranet" = yes)
 AM_CONDITIONAL(HAVE_PTHREAD, test "$pthread" = yes)
 
+AC_ARG_WITH([vault-trust-header],
+  [AS_HELP_STRING([--with-vault-trust-header=FILE], [pin the public key for signed page-B vault modules])],
+  [AS_IF([test "x$withval" != xno], [
+    AS_IF([test ! -f "$withval"], [AC_MSG_ERROR([vault trust header does not exist])])
+    vault_header_dir=$(cd "$(dirname "$withval")" && pwd -P)
+    vault_header="$vault_header_dir/$(basename "$withval")"
+    AC_DEFINE_UNQUOTED([SPECTRANEXT_VAULT_TRUST_HEADER], ["$vault_header"], [Pinned vault public-key header])
+  ])])
+
 MBEDTLS_CFLAGS=
 MBEDTLS_LIBS=
 if test "$build_spectranet" = yes; then
@@ -1211,6 +1220,15 @@ case "$host_os" in
   darwin*) compat_darwin=yes ;;
 esac
 AM_CONDITIONAL(COMPAT_DARWIN, test "$compat_darwin" = yes)
+
+AC_SUBST([DARWIN_SECURITY_LIBS], ["-framework Security -framework CoreFoundation"])
+have_vault_secret_service=no
+AS_IF([test "$COMPAT_OSNAME" = linux && test "$build_spectranet" = yes], [
+  PKG_CHECK_MODULES([VAULT_SECRET], [libsecret-1 >= 0.18],
+    [have_vault_secret_service=yes],
+    [AC_MSG_WARN([libsecret-1 not found; the native key vault will be unavailable])])
+])
+AM_CONDITIONAL([HAVE_VAULT_SECRET_SERVICE], [test "$have_vault_secret_service" = yes])
 
 dnl Native notification support used by callback audio. The single-threaded
 dnl web target uses cooperative Asyncify waits, not POSIX semaphores.

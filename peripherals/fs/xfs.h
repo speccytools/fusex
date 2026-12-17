@@ -72,6 +72,8 @@ enum xfs_whence_flags {
 #define XFS_CMD_UNMOUNT (17)
 #define XFS_CMD_MOUNT_INFO (18)
 #define XFS_CMD_CHMOD (19)
+#define XFS_CMD_SIZE (20)
+#define XFS_CMD_FREE (21)
 
 #define XFS_CHMOD_COMMIT_FLASH (0x8000)
 /* Ten-byte READDIR tail: marker, type, size LE32, mtime LE32.
@@ -235,14 +237,18 @@ struct xfs_args_mount_t
     char hostname[64]; // e.g., "ram"
     char path[288]; // e.g., "/folder/"
     char username[64];
-    char password[64];
+    char password[256];
 };
 
+/* Wire-only flag: append path_tail after the first 128 path bytes.
+ * Legacy path/flags/mode offsets are unchanged; maximum path is 507 bytes. */
+#define XFS_OPEN_LONG_PATH 0x8000u
 struct xfs_args_open_t
 {
     char path[128];
     uint16_t flags;  // POSIX flags (O_RDONLY, O_WRONLY, O_RDWR, etc.)
     uint16_t mode;   // POSIX mode (file permissions)
+    char path_tail[380];
 };
 
 struct xfs_args_read_t
@@ -342,7 +348,7 @@ struct xfs_stat_t
 // Union of all argument types
 union xfs_arguments_t
 {
-    uint8_t raw[512];
+    uint8_t raw[752];
     struct xfs_args_mount_t mount;
     struct xfs_args_open_t open;
     struct xfs_args_read_t read;
@@ -376,12 +382,12 @@ struct xfs_registers_t
     uint8_t mount_point;
     // Reserved for alignment
     uint8_t reserved[1];
-    // Arguments section (512 bytes) - use union to access typed structs
+    // Arguments section (752 bytes) - use union to access typed structs
     union xfs_arguments_t arguments;
-    // 0x1208: temporary space - used for process variables
+    // 0x12F8: temporary space - used for process variables
     union
     {
-        uint8_t tmp[248];
+        uint8_t tmp[8];
 
         struct
         {
@@ -399,11 +405,11 @@ struct xfs_registers_t
 #pragma pack(pop)
 
 _Static_assert(4096 == sizeof(struct xfs_registers_t), "xfs_registers_t is not 4096");
-_Static_assert(512 == sizeof(union xfs_arguments_t), "xfs_arguments_t is not 512 bytes");
-_Static_assert(512 == sizeof(struct xfs_args_mount_t), "xfs_args_mount_t is not 512 bytes");
+_Static_assert(752 == sizeof(union xfs_arguments_t), "xfs_arguments_t is not 752 bytes");
+_Static_assert(704 == sizeof(struct xfs_args_mount_t), "xfs_args_mount_t is not 704 bytes");
 _Static_assert(384 == offsetof(struct xfs_args_mount_t, username), "mount username offset is not 384");
 _Static_assert(448 == offsetof(struct xfs_args_mount_t, password), "mount password offset is not 448");
-_Static_assert(0x208 == offsetof(struct xfs_registers_t, tmp), "temporary space is not at 0x208");
+_Static_assert(0x2F8 == offsetof(struct xfs_registers_t, tmp), "temporary space is not at 0x2F8");
 _Static_assert(0x300 == offsetof(struct xfs_registers_t, workspace), "workspace is not at 0x300");
 _Static_assert(0x700 == offsetof(struct xfs_registers_t, module_space), "module space is not at 0x700");
 _Static_assert(0x008 == offsetof(struct xfs_registers_t, arguments), "arguments is not at 0x008");
@@ -436,3 +442,10 @@ extern void xfs_handle_mount_info(volatile struct xfs_registers_t* registers);
 
 // Mounted engines array (shared between task and emulator)
 extern struct xfs_engine_mount_t xfs_mounted_engines[4];
+
+/* Reserved /tmp: cleared before first overlay mount after each reset. */
+void xfs_overlay_reset_tmp(void);
+int16_t xfs_compat_clear_tmp(const struct xfs_engine_mount_t *mount);
+
+/* Size metadata for an already-open HTTP(S) file; -1 means unknown. */
+int64_t xfs_https_file_size(const struct xfs_handle_t *handle);

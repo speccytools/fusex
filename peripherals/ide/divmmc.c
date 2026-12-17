@@ -23,6 +23,9 @@
 */
 
 #include "config.h"
+#ifdef BUILD_SPECTRANET
+#include "peripherals/nic/vault_gate.h"
+#endif
 
 #include "libspectrum.h"
 
@@ -233,6 +236,9 @@ divmmc_eject_authorized( int save )
 static void
 divmmc_control_write( libspectrum_word port GCC_UNUSED, libspectrum_byte data )
 {
+#ifdef BUILD_SPECTRANET
+  vault_gate_exit();
+#endif
   divxxx_control_write( divmmc_state, data );
 }
 
@@ -257,6 +263,9 @@ divmmc_mmc_write( libspectrum_word port GCC_UNUSED, libspectrum_byte data )
 void
 divmmc_set_automap( int state )
 {
+#ifdef BUILD_SPECTRANET
+  if( state && !divmmc_is_paged() ) vault_gate_exit();
+#endif
   divxxx_set_automap( divmmc_state, state );
 }
 

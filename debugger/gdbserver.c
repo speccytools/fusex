@@ -1,5 +1,6 @@
 
 #include "config.h"
+#include "peripherals/nic/vault_gate.h"
 
 #ifdef WIN32
 #include <winsock2.h>
@@ -1485,6 +1486,9 @@ int gdbserver_activate()
 
 int gdbserver_activate_with_reason(int trap_reason)
 {
+#ifdef BUILD_SPECTRANET
+    vault_gate_invalidate();
+#endif
     if (scheduled_action_running)
         return 0;
 

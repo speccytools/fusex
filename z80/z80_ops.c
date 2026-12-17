@@ -44,6 +44,7 @@
 #include "peripherals/disk/plusd.h"
 #include "peripherals/ide/divide.h"
 #include "peripherals/expansion_bus.h"
+#include "peripherals/spectranet.h"
 #include "peripherals/if1.h"
 #include "peripherals/multiface.h"
 #include "peripherals/sound/uspeech.h"
@@ -58,6 +59,17 @@
 #include "z80.h"
 
 #include "z80_macros.h"
+
+/* Both an initial opcode and the opcode following a prefix are M1 reads.
+ * A DD/FD CB displacement and final operation byte use ordinary data reads. */
+static inline libspectrum_byte
+fetch_m1_opcode( libspectrum_word address )
+{
+#if defined(BUILD_SPECTRANET) && !defined(CORETEST)
+  spectranet_vault_m1( address );
+#endif
+  return readbyte_internal( address );
+}
 
 #ifndef HAVE_ENOUGH_MEMORY
 static int z80_cbxx( libspectrum_byte opcode2 );
@@ -319,7 +331,7 @@ z80_do_opcodes_until( const libspectrum_dword *stop_tstates,
   run_opcode:
     /* Do the instruction fetch; readbyte_internal used here to avoid
        triggering read breakpoints */
-    opcode = readbyte_internal( PC );
+    opcode = fetch_m1_opcode( PC );
 
     CHECK( if1u, if1_available )
 

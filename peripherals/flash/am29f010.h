@@ -33,6 +33,7 @@ void flash_am29f010_init( flash_am29f010_t *self, libspectrum_byte *memory );
 int flash_am29f010_modified( flash_am29f010_t *self );
 void flash_am29f010_set_modified( flash_am29f010_t *self, int modified );
 libspectrum_byte flash_am29f010_read( flash_am29f010_t *self, libspectrum_byte page, libspectrum_word address );
+int flash_am29f010_write_pending(flash_am29f010_t *self);
 void flash_am29f010_write( flash_am29f010_t *self, libspectrum_byte page, libspectrum_word address, libspectrum_byte b );
 
 #endif                          /* #ifndef FUSE_AM29F010_H */

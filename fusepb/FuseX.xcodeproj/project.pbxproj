@@ -33,6 +33,9 @@
 		F11010030000000000000001 /* pzx.c in Sources */ = {isa = PBXBuildFile; fileRef = F11010020000000000000001 /* pzx.c */; };
 		F11010030000000000000000 /* csw_write.c in Sources */ = {isa = PBXBuildFile; fileRef = F11010020000000000000000 /* csw_write.c */; };
 		F11010010000000000000001 /* wait.c in Sources */ = {isa = PBXBuildFile; fileRef = F11010010000000000000002 /* wait.c */; };
+		F917ABE20000000000000001 /* vault.c in Sources */ = {isa = PBXBuildFile; fileRef = F917ABE20000000000000002 /* vault.c */; };
+		FD72AC920000000000000001 /* tls_backend.c in Sources */ = {isa = PBXBuildFile; fileRef = FD72AC920000000000000002 /* tls_backend.c */; };
+		F917ABE30000000000000001 /* vault_profile.c in Sources */ = {isa = PBXBuildFile; fileRef = F917ABE30000000000000002 /* vault_profile.c */; };
 		03A9A1325AFA09F88C578556 /* mlt.icns in Resources */ = {isa = PBXBuildFile; fileRef = 06FA366DDA50516B0E710919 /* mlt.icns */; };
 		133B0AD3B7A88DDE320CC90A /* spc.icns in Resources */ = {isa = PBXBuildFile; fileRef = 6B9DA7F77DF8F6DD5023E33A /* spc.icns */; };
 		1B79AE9FC29230B4DE1FF5DC /* sta.icns in Resources */ = {isa = PBXBuildFile; fileRef = 1C8D4F4DD60D5C25EDFCCA5A /* sta.icns */; };
@@ -355,6 +358,7 @@
 		FE0A0101301F000000000001 /* ramfs.c in Sources */ = {isa = PBXBuildFile; fileRef = FE0A0201301F000000000001 /* ramfs.c */; };
 		FE0A0102301F000000000001 /* xfs_overlay.c in Sources */ = {isa = PBXBuildFile; fileRef = FE0A0203301F000000000001 /* xfs_overlay.c */; };
 		FE0A0103301F000000000001 /* xfs_romfs.c in Sources */ = {isa = PBXBuildFile; fileRef = FE0A0204301F000000000001 /* xfs_romfs.c */; };
+		FE3FF185294F1220009F571F /* spectranet.rom in Resources */ = {isa = PBXBuildFile; fileRef = FE3FF184294F1220009F571F /* spectranet.rom */; };
 		FE0A0104301F000000000001 /* ../roms/spxromfs.bin in Resources */ = {isa = PBXBuildFile; fileRef = FE0A0205301F000000000001 /* ../roms/spxromfs.bin */; };
 		FE0A0106301F000000000001 /* ../roms/spxcontroller.bin in Resources */ = {isa = PBXBuildFile; fileRef = FE0A0206301F000000000001 /* ../roms/spxcontroller.bin */; };
 		FE1B00120001000000000002 /* libfusex.dylib in Copy Files */ = {isa = PBXBuildFile; fileRef = FE1B00110001000000000001 /* libfusex.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
@@ -369,7 +373,6 @@
 		FE2DAC7B2F32A500009AC45A /* httpc.c in Sources */ = {isa = PBXBuildFile; fileRef = FE2DAC7A2F32A500009AC45A /* httpc.c */; };
 		FE2DAC802F32AB6C009AC45A /* vfile_ext.c in Sources */ = {isa = PBXBuildFile; fileRef = FE2DAC7F2F32AB6C009AC45A /* vfile_ext.c */; };
 		FE2DAC812F32AB6C009AC45A /* vfile.c in Sources */ = {isa = PBXBuildFile; fileRef = FE2DAC7D2F32AB6C009AC45A /* vfile.c */; };
-		FE3FF185294F1220009F571F /* spectranet.rom in Resources */ = {isa = PBXBuildFile; fileRef = FE3FF184294F1220009F571F /* spectranet.rom */; };
 		FE8E3FD62FD70BD9009FDB81 /* ssh.c in Sources */ = {isa = PBXBuildFile; fileRef = FE8E3FD52FD70BD9009FDB81 /* ssh.c */; };
 		FE8E3FD82FD70FFB009FDB81 /* libssh2.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FE8E3FD72FD70FFB009FDB81 /* libssh2.framework */; };
 		FE8E3FD92FD70FFB009FDB81 /* libssh2.framework in Copy Files */ = {isa = PBXBuildFile; fileRef = FE8E3FD72FD70FFB009FDB81 /* libssh2.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -428,6 +431,12 @@
 		D19300010000000000000034 /* monotonic.c in Sources */ = {isa = PBXBuildFile; fileRef = D19300010000000000000033 /* monotonic.c */; };
 		D19300010000000000000036 /* file.c in Sources */ = {isa = PBXBuildFile; fileRef = D19300010000000000000035 /* file.c */; };
 		FE9A0101301F000000000011 /* controller_job.c in Sources */ = {isa = PBXBuildFile; fileRef = FE9A0102301F000000000011 /* controller_job.c */; };
+		FE9A010130A1000000000000 /* vault_gate.c in Sources */ = {isa = PBXBuildFile; fileRef = FE9A010230A1000000000000 /* vault_gate.c */; };
+		FE9A010130A1000000000001 /* vault_host.c in Sources */ = {isa = PBXBuildFile; fileRef = FE9A010230A1000000000001 /* vault_host.c */; };
+		FE9A010130A1000000000002 /* key_vault.c in Sources */ = {isa = PBXBuildFile; fileRef = FE9A010230A1000000000002 /* key_vault.c */; };
+		FE9A010130A1000000000003 /* vault_session.c in Sources */ = {isa = PBXBuildFile; fileRef = FE9A010230A1000000000003 /* vault_session.c */; };
+		FE9A010130A1000000000004 /* monocypher.c in Sources */ = {isa = PBXBuildFile; fileRef = FE9A010230A1000000000004 /* monocypher.c */; };
+		FE9A010130A1000000000005 /* monocypher-ed25519.c in Sources */ = {isa = PBXBuildFile; fileRef = FE9A010230A1000000000005 /* monocypher-ed25519.c */; };
 		661C7A88414893A413390196 /* match.c in Sources */ = {isa = PBXBuildFile; fileRef = 7E93F9AA0F1BCDF3EFCCE9BB /* match.c */; settings = {COMPILER_FLAGS = "-std=gnu11"; }; };
 		8D95F654FC053B6B7C06CD22 /* match_compat.c in Sources */ = {isa = PBXBuildFile; fileRef = 8AEEC1EF46688F9049B71CBC /* match_compat.c */; settings = {COMPILER_FLAGS = "-std=gnu11"; }; };
 		3FC5C7DD49A03F4B69319C62 /* stun.c in Sources */ = {isa = PBXBuildFile; fileRef = CC9DF714B0D64E53BFF488E8 /* stun.c */; settings = {COMPILER_FLAGS = "-std=gnu11"; }; };
@@ -453,6 +462,8 @@
 		25C447B674F4B4B63CE08F9D /* lwip/src/core/ipv4/ip4.c in Sources */ = {isa = PBXBuildFile; fileRef = E867FC7A4000F0543707890B /* lwip/src/core/ipv4/ip4.c */; settings = {COMPILER_FLAGS = "-std=gnu11"; }; };
 		6C24774FB239DFA10728C966 /* lwip/src/core/ipv4/ip4_addr.c in Sources */ = {isa = PBXBuildFile; fileRef = 7BE723E9D0E2369812BF04E1 /* lwip/src/core/ipv4/ip4_addr.c */; settings = {COMPILER_FLAGS = "-std=gnu11"; }; };
 		FE1B00130001000000000006 /* fuse.1 in Copy man page */ = {isa = PBXBuildFile; fileRef = FE1B00130001000000000007 /* ../man/fuse.1 */; };
+		A117C0012026111500000004 /* zip.c in Sources */ = {isa = PBXBuildFile; fileRef = A117C0012026111500000005 /* zip.c */; };
+		A117C0012026111500000001 /* image.c in Sources */ = {isa = PBXBuildFile; fileRef = A117C0012026111500000002 /* image.c */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -586,6 +597,9 @@
 		F11010020000000000000001 /* pzx.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../3rdparty/libspectrum/pzx.c; sourceTree = SOURCE_ROOT; };
 		F11010020000000000000000 /* csw_write.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../3rdparty/libspectrum/csw_write.c; sourceTree = SOURCE_ROOT; };
 		F11010010000000000000002 /* wait.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../compat/darwin/wait.c; sourceTree = SOURCE_ROOT; };
+		F917ABE20000000000000002 /* vault.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../compat/darwin/vault.c; sourceTree = SOURCE_ROOT; };
+		FD72AC920000000000000002 /* tls_backend.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../compat/darwin/tls_backend.c; sourceTree = SOURCE_ROOT; };
+		F917ABE30000000000000002 /* vault_profile.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../compat/unix/vault_profile.c; sourceTree = SOURCE_ROOT; };
 		0434807795A36A2ADBE801FD /* fdi.icns */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = image.icns; name = fdi.icns; path = resources/fdi.icns; sourceTree = SOURCE_ROOT; };
 		06FA366DDA50516B0E710919 /* mlt.icns */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = image.icns; name = mlt.icns; path = resources/mlt.icns; sourceTree = SOURCE_ROOT; };
 		0729E0464F01C4BF0C9CF069 /* gluck.rom */ = {isa = PBXFileReference; lastKnownFileType = file; name = gluck.rom; path = ../roms/gluck.rom; sourceTree = SOURCE_ROOT; };
@@ -1159,6 +1173,12 @@
 		D19300010000000000000033 /* monotonic.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = monotonic.c; path = monotonic.c; sourceTree = "<group>"; };
 		D19300010000000000000035 /* file.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = file.c; path = file.c; sourceTree = "<group>"; };
 		FE9A0102301F000000000011 /* controller_job.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = controller_job.c; sourceTree = "<group>"; };
+		FE9A010230A1000000000000 /* vault_gate.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "vault_gate.c"; sourceTree = "<group>"; };
+		FE9A010230A1000000000001 /* vault_host.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "vault_host.c"; sourceTree = "<group>"; };
+		FE9A010230A1000000000002 /* key_vault.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "vault/key_vault.c"; sourceTree = "<group>"; };
+		FE9A010230A1000000000003 /* vault_session.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "vault/vault_session.c"; sourceTree = "<group>"; };
+		FE9A010230A1000000000004 /* monocypher.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "vault/vendor/monocypher.c"; sourceTree = "<group>"; };
+		FE9A010230A1000000000005 /* monocypher-ed25519.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "vault/vendor/monocypher-ed25519.c"; sourceTree = "<group>"; };
 		FE9A0102301F000000000012 /* controller_job.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = controller_job.h; sourceTree = "<group>"; };
 		7E93F9AA0F1BCDF3EFCCE9BB /* match.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "../peripherals/nic/match.c"; sourceTree = SOURCE_ROOT; };
 		284FA2C84FD9139D60FB97E1 /* match.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "../peripherals/nic/match.h"; sourceTree = SOURCE_ROOT; };
@@ -1193,6 +1213,9 @@
 		E867FC7A4000F0543707890B /* lwip/src/core/ipv4/ip4.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "../3rdparty/lwip/src/core/ipv4/ip4.c"; sourceTree = SOURCE_ROOT; };
 		7BE723E9D0E2369812BF04E1 /* lwip/src/core/ipv4/ip4_addr.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "../3rdparty/lwip/src/core/ipv4/ip4_addr.c"; sourceTree = SOURCE_ROOT; };
 		FE1B00130001000000000007 /* ../man/fuse.1 */ = {isa = PBXFileReference; lastKnownFileType = text.man; path = ../man/fuse.1; sourceTree = SOURCE_ROOT; };
+		A117C0012026111500000005 /* zip.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = zip.c; sourceTree = "<group>"; };
+		A117C0012026111500000002 /* image.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = image.c; sourceTree = "<group>"; };
+		A117C0012026111500000003 /* binary_io.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = binary_io.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1377,6 +1400,7 @@
 			isa = PBXGroup;
 			children = (
 				B64BD1130FF6EE77000B82AE /* dir.c */,
+				F917ABE30000000000000002 /* vault_profile.c */,
 				B63225EB0C66BA1300BB081B /* osname.c */,
 				B69BE5321660DF5300C5D0CE /* socket.c */,
 				B64BD10B0FF6EE4E000B82AE /* timer.c */,
@@ -1681,6 +1705,8 @@
 			isa = PBXGroup;
 			children = (
 				B6B274051672AC8C00FC209B /* paths.c */,
+				F917ABE20000000000000002 /* vault.c */,
+				FD72AC920000000000000002 /* tls_backend.c */,
 			);
 			name = darwin;
 			path = compat/darwin;
@@ -1945,6 +1971,12 @@
 				FEC02C9E2EEF65D6008277BA /* spectranext_controller.h */,
 				FEC02C9C2EEF65D5008277BA /* spectranext_controller.c */,
 				FE9A0102301F000000000011 /* controller_job.c */,
+				FE9A010230A1000000000000 /* vault_gate.c */,
+				FE9A010230A1000000000001 /* vault_host.c */,
+				FE9A010230A1000000000002 /* key_vault.c */,
+				FE9A010230A1000000000003 /* vault_session.c */,
+				FE9A010230A1000000000004 /* monocypher.c */,
+				FE9A010230A1000000000005 /* monocypher-ed25519.c */,
 				FE9A0102301F000000000012 /* controller_job.h */,
 			);
 			path = nic;
@@ -2185,6 +2217,9 @@
 				FE9443B82F881C540059A578 /* engine_fs.h */,
 				FE9443B92F881C540059A578 /* engine_fs.c */,
 				FE9443FB2F881C540059A578 /* cp.c */,
+				A117C0012026111500000002 /* image.c */,
+				A117C0012026111500000005 /* zip.c */,
+				A117C0012026111500000003 /* binary_io.h */,
 				FE9443BA2F881C540059A578 /* json.c */,
 				FE9443E52F881C540059A578 /* engine_utf8.h */,
 				FE9443E62F881C540059A578 /* engine_utf8.c */,
@@ -2400,7 +2435,6 @@
 				B61F463109121DF100C8096C /* tzx.icns in Resources */,
 				B61F463209121DF100C8096C /* z80.icns in Resources */,
 				B6F0481B0952B5FD006D8005 /* zxs.icns in Resources */,
-				FE3FF185294F1220009F571F /* spectranet.rom in Resources */,
 				B639B7D10A6BB45600927E24 /* raw.icns in Resources */,
 				B6CADD690C48E188004BA954 /* cassette_green.png in Resources */,
 				B6CADD6A0C48E188004BA954 /* cassette_red.png in Resources */,
@@ -2446,6 +2480,7 @@
 				7F7BB782D4AEBC99DC6AF1C8 /* d80.icns in Resources */,
 				03A9A1325AFA09F88C578556 /* mlt.icns in Resources */,
 				7C22B962B64B1942413DF26A /* udi.icns in Resources */,
+				FE3FF185294F1220009F571F /* spectranet.rom in Resources */,
 				FE0A0104301F000000000001 /* ../roms/spxromfs.bin in Resources */,
 				FE0A0106301F000000000001 /* ../roms/spxcontroller.bin in Resources */,
 			);
@@ -2694,6 +2729,9 @@
 				B6E0252C0B38AFE500E23A0F /* keysyms.m in Sources */,
 				B6A6F0960B3C108C000B88E9 /* coreaudiosound.c in Sources */,
 				F11010010000000000000001 /* wait.c in Sources */,
+				F917ABE20000000000000001 /* vault.c in Sources */,
+				FD72AC920000000000000001 /* tls_backend.c in Sources */,
+				F917ABE30000000000000001 /* vault_profile.c in Sources */,
 				B6A6F0DA0B3D141B000B88E9 /* cocoaui.m in Sources */,
 				B6A6F10E0B3D6360000B88E9 /* cocoaerror.m in Sources */,
 				B6A6F1200B3EA737000B88E9 /* cocoascreenshot.m in Sources */,
@@ -2729,7 +2767,15 @@
 				FE9443BD2F881C540059A578 /* lexer.c in Sources */,
 				FE9443BE2F881C540059A578 /* engine_fs.c in Sources */,
 				FE9A0101301F000000000011 /* controller_job.c in Sources */,
+				FE9A010130A1000000000000 /* vault_gate.c in Sources */,
+				FE9A010130A1000000000001 /* vault_host.c in Sources */,
+				FE9A010130A1000000000002 /* key_vault.c in Sources */,
+				FE9A010130A1000000000003 /* vault_session.c in Sources */,
+				FE9A010130A1000000000004 /* monocypher.c in Sources */,
+				FE9A010130A1000000000005 /* monocypher-ed25519.c in Sources */,
 				FE9443FA2F881C540059A578 /* cp.c in Sources */,
+				A117C0012026111500000001 /* image.c in Sources */,
+				A117C0012026111500000004 /* zip.c in Sources */,
 				FE9443BF2F881C540059A578 /* json.c in Sources */,
 				FE9443E82F881C540059A578 /* engine_utf8.c in Sources */,
 				FE9443E92F881C540059A578 /* xpath.c in Sources */,
@@ -2922,7 +2968,7 @@
 				FRAMEWORK_SEARCH_PATHS_QUOTED_2 = "\"$(SRCROOT)/../3rdparty/libgcrypt/build/Deployment\"";
 				FRAMEWORK_SEARCH_PATHS_QUOTED_3 = "\"$(SRCROOT)/../3rdparty/mbedtls/build/Deployment\"";
 				FRAMEWORK_SEARCH_PATHS_QUOTED_4 = "\"$(SRCROOT)/../3rdparty/libssh2/build/Deployment\"";
-				GCC_C_LANGUAGE_STANDARD = gnu89;
+				GCC_C_LANGUAGE_STANDARD = gnu99;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_ENABLE_CPP_EXCEPTIONS = NO;
 				GCC_ENABLE_CPP_RTTI = NO;
@@ -3002,7 +3048,7 @@
 				FRAMEWORK_SEARCH_PATHS_QUOTED_2 = "\"$(SRCROOT)/../3rdparty/libgcrypt/build/Deployment\"";
 				FRAMEWORK_SEARCH_PATHS_QUOTED_3 = "\"$(SRCROOT)/../3rdparty/mbedtls/build/Deployment\"";
 				FRAMEWORK_SEARCH_PATHS_QUOTED_4 = "\"$(SRCROOT)/../3rdparty/libssh2/build/Deployment\"";
-				GCC_C_LANGUAGE_STANDARD = gnu89;
+				GCC_C_LANGUAGE_STANDARD = gnu99;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_ENABLE_CPP_EXCEPTIONS = NO;
 				GCC_ENABLE_CPP_RTTI = NO;
@@ -3080,7 +3126,7 @@
 				FRAMEWORK_SEARCH_PATHS_QUOTED_2 = "\"$(SRCROOT)/../3rdparty/libgcrypt/build/Deployment\"";
 				FRAMEWORK_SEARCH_PATHS_QUOTED_3 = "\"$(SRCROOT)/../3rdparty/mbedtls/build/Deployment\"";
 				FRAMEWORK_SEARCH_PATHS_QUOTED_4 = "\"$(SRCROOT)/../3rdparty/libssh2/build/Deployment\"";
-				GCC_C_LANGUAGE_STANDARD = gnu89;
+				GCC_C_LANGUAGE_STANDARD = gnu99;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_ENABLE_CPP_EXCEPTIONS = NO;
 				GCC_ENABLE_CPP_RTTI = NO;

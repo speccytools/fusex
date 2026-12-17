@@ -203,6 +203,10 @@ static int enginecall_dispatch(const char *input_file, const char *output_file, 
         return engine_xpath_call(input_file, output_file, argc, argv);
     if (strcmp(argv[0], "cp") == 0)
         return engine_cp_call(input_file, output_file, argc, argv);
+    if (strcmp(argv[0], "zip") == 0)
+        return engine_zip_call(input_file, output_file, argc, argv);
+    if (strcmp(argv[0], "image") == 0)
+        return engine_image_call(input_file, output_file, argc, argv);
     if (strcmp(argv[0], "rm") == 0)
         return engine_rm_call(input_file, output_file, argc, argv);
     return -1;
@@ -281,7 +285,7 @@ static void execute_request(void *argument)
     struct controller_request *request = argument;
     const uint8_t cmd = request->command;
     /* Network status and message operations share state; engines/XFS_READ do not. */
-    const bool state_command = cmd != SPECTRANEXT_CMD_ENGINECALL && cmd != SPECTRANEXT_CMD_XFS_READ;
+    const bool state_command = cmd != SPECTRANEXT_CMD_ENGINECALL_LEGACY && cmd != SPECTRANEXT_CMD_ENGINECALL && cmd != SPECTRANEXT_CMD_XFS_READ;
     if (state_command) pthread_mutex_lock(&state_lock);
 
     switch (cmd)
@@ -419,17 +423,21 @@ static void execute_request(void *argument)
             spectranext_set_status(request, SPECTRANEXT_STATUS_SUCCESS);
             break;
         }
+        case SPECTRANEXT_CMD_ENGINECALL_LEGACY:
         case SPECTRANEXT_CMD_ENGINECALL:
         {
-            request->workspace.enginecall.io.input_file[127] = '\0';
-            request->workspace.enginecall.io.output_file[127] = '\0';
-            request->workspace.enginecall.io.operation[255] = '\0';
+            const bool legacy = cmd == SPECTRANEXT_CMD_ENGINECALL_LEGACY;
+            char *input = legacy ? request->workspace.enginecall_legacy.io.input_file : request->workspace.enginecall.io.input_file;
+            char *output = legacy ? request->workspace.enginecall_legacy.io.output_file : request->workspace.enginecall.io.output_file;
+            char *operation = legacy ? request->workspace.enginecall_legacy.io.operation : request->workspace.enginecall.io.operation;
+            input[legacy ? 127 : 511] = '\0';
+            output[127] = '\0';
+            operation[255] = '\0';
             worker_mount = request->default_mount;
-            int result = spectranext_enginecall_dispatch(request->workspace.enginecall.io.input_file,
-                request->workspace.enginecall.io.output_file,
-                request->workspace.enginecall.io.operation);
+            int result = spectranext_enginecall_dispatch(input, output, operation);
             worker_mount = -1;
-            request->workspace.enginecall.io.result = (int8_t)result;
+            if (legacy) request->workspace.enginecall_legacy.io.result = (int8_t)result;
+            else request->workspace.enginecall.io.result = (int8_t)result;
             spectranext_set_status(request, result == 0 ? SPECTRANEXT_STATUS_SUCCESS : SPECTRANEXT_STATUS_ERROR);
             break;
         }
@@ -546,7 +554,8 @@ void spectranext_controller_write(memory_page *page, libspectrum_word address, l
     update_controller_jobs();
     const unsigned offset = address & 0xfff;
     if (offset < SPECTRANEXT_CONTROLLER_CODE_SIZE ||
-        offset == SPECTRANEXT_CONTROLLER_PROGRESS_OFFSET) return;
+        offset == SPECTRANEXT_CONTROLLER_PROGRESS_OFFSET ||
+        offset == SPECTRANEXT_VAULT_ABI_OFFSET) return;
     /* A submitted workspace belongs to its worker until status is published. */
     const unsigned channel = offset >= 0xC00 && offset < 0xFFE;
     if (controller_job_is_running(channel)) return;

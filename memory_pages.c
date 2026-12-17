@@ -665,7 +665,12 @@ void
 memory_romcs_map( void )
 {
   /* Nothing changes if /ROMCS is not set */
-  if( !machine_current->ram.romcs ) return;
+  if( !machine_current->ram.romcs ) {
+#ifdef BUILD_SPECTRANET
+    spectranet_vault_mapping_changed();
+#endif
+    return;
+  }
 
   /* FIXME: what should we do if more than one of these devices is
      active? What happen in the real situation? e.g. if1+if2 with cartridge?
@@ -685,6 +690,9 @@ memory_romcs_map( void )
    */
 
   module_romcs();
+#ifdef BUILD_SPECTRANET
+  spectranet_vault_mapping_changed();
+#endif
 }
 
 static void
