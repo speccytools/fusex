@@ -649,6 +649,17 @@
                                     </column>
                                 </cells>
                             </matrix>
+                            <button fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="TSc-hk-001">
+                                <rect key="frame" x="120" y="88" width="96" height="18"/>
+                                <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
+                                <buttonCell key="cell" type="check" title="TurboSound" bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="TSc-hk-002">
+                                    <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
+                                    <font key="font" metaFont="system"/>
+                                </buttonCell>
+                                <connections>
+                                    <binding destination="270" name="value" keyPath="values.turbosound" id="TSc-hk-003"/>
+                                </connections>
+                            </button>
                         </subviews>
                     </view>
                 </box>
