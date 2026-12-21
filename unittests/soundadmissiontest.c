@@ -153,9 +153,9 @@ int main( void )
         }
         for( frame = 0; frame < 100; frame++ ) {
           sound_ula( 100, frame & 1, !( frame & 1 ) );
-          sound_ay_write( 0, 17 + frame % 13, 500 );
-          sound_ay_write( 7, 0x3e, 501 );
-          sound_ay_write( 8, 12, 502 );
+          sound_ay_write( 0, 0, 17 + frame % 13, 500 );
+          sound_ay_write( 0, 7, 0x3e, 501 );
+          sound_ay_write( 0, 8, 12, 502 );
           sound_sp0256_write( 1000, ( frame % 9 - 4 ) * 100 );
           /* Disabling device publication alone is the preceding synthesis
              path: it skips admission but retains identical source operations. */

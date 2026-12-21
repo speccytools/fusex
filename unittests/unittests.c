@@ -864,12 +864,12 @@ ay_render_grid_continuity_test( void )
     /* The last tick of this frame is the largest grid position below the
        frame end; the next tick must land exactly one grid step later in
        machine time, whatever frame-relative offset that is. */
-    offset = ay_engine_next_tick_offset();
+    offset = ay_engine_next_tick_offset( 0 );
     last_tick = offset + 32 * ( ( frame - 1 - offset ) / 32 );
     ay_engine_render( frame );
     ay_engine_end_frame();
     expected = frames * frame + last_tick + 32;
-    seen = ( frames + 1 ) * frame + ay_engine_next_tick_offset();
+    seen = ( frames + 1 ) * frame + ay_engine_next_tick_offset( 0 );
     if( seen != expected ) r++;
   }
 
@@ -893,26 +893,50 @@ ay_tail_write_survives_frame_boundary_test( void )
   if( !r ) {
     /* A write queued before the last tick is applied by this frame's
        first tick at or after its tstate. */
-    ay_engine_write( 6, 0x31, 100 );
+    ay_engine_write( 0, 6, 0x31, 100 );
     ay_engine_render( frame );
     ay_engine_end_frame();
-    if( ay_engine_register_value( 6 ) != 0x31 ) r++;
+    if( ay_engine_register_value( 0, 6 ) != 0x31 ) r++;
 
     /* A write queued after the last rendering tick has no eligible tick
        left in this frame; it must wait for the next frame's first tick
        instead of being dropped. */
-    ay_engine_write( 9, 0x55, frame - 8 );
+    ay_engine_write( 0, 9, 0x55, frame - 8 );
     ay_engine_render( frame );
     ay_engine_end_frame();
-    if( ay_engine_register_value( 9 ) != 0 ) r++;
+    if( ay_engine_register_value( 0, 9 ) != 0 ) r++;
     ay_engine_render( frame );
     ay_engine_end_frame();
-    if( ay_engine_register_value( 9 ) != 0x55 ) r++;
+    if( ay_engine_register_value( 0, 9 ) != 0x55 ) r++;
   }
 
   if( machine_select( old_machine ) ) r++;
 
   if( r ) printf( "ay_tail_write_survives_frame_boundary_test failed\n" );
+  return r;
+}
+
+static int
+ay_reset_keeps_noise_lfsr_test( void )
+{
+  libspectrum_machine old_machine = machine_current->machine;
+  int r = 0, lfsr;
+
+  if( machine_select( LIBSPECTRUM_MACHINE_128 ) ) r++;
+
+  if( !r ) {
+    ay_engine_write( 0, 6, 1, 0 );
+    ay_engine_render( machine_current->timings.tstates_per_frame );
+    ay_engine_end_frame();
+    lfsr = ay_engine_noise_lfsr( 0 );
+    if( lfsr == 1 ) r++;
+    ay_engine_reset();
+    if( ay_engine_noise_lfsr( 0 ) != lfsr ) r++;
+  }
+
+  if( machine_select( old_machine ) ) r++;
+
+  if( r ) printf( "ay_reset_keeps_noise_lfsr_test failed\n" );
   return r;
 }
 
@@ -5544,6 +5568,7 @@ unittests_run( void )
   r += source_volume_test();
   r += ay_render_grid_continuity_test();
   r += ay_tail_write_survives_frame_boundary_test();
+  r += ay_reset_keeps_noise_lfsr_test();
   r += floating_bus_merge_test();
   r += retained_bus_test();
   r += floatingbus_differential_unittest();

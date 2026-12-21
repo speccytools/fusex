@@ -204,7 +204,7 @@ ay_dataport_write( libspectrum_word port GCC_UNUSED, libspectrum_byte b )
   current = machine_current->ay.current_register;
 
   machine_current->ay.registers[ current ] = b & mask[ current ];
-  sound_ay_write( current, b, tstates );
+  sound_ay_write( 0, current, b, tstates );
   if( psg_recording ) psg_write_register( current, b );
 
   if( current == 14 ) printer_serial_write( b );
@@ -221,7 +221,7 @@ ay_state_from_snapshot( libspectrum_snap *snap )
   for( i = 0; i < AY_REGISTERS; i++ ) {
     machine_current->ay.registers[i] =
       libspectrum_snap_ay_registers( snap, i );
-    sound_ay_write( i, machine_current->ay.registers[i], 0 );
+    sound_ay_write( 0, i, machine_current->ay.registers[i], 0 );
   }
 }
 

@@ -189,12 +189,16 @@ static uint64_t
 state( void )
 {
   uint64_t hash = UINT64_C(14695981039346656037);
-  HASH( registers ); HASH( tone_tick ); HASH( tone_high ); HASH( tone_period );
-  HASH( noise_period ); HASH( env_period ); HASH( noise_tick );
-  HASH( tone_cycles ); HASH( env_cycles ); HASH( env_internal_tick );
-  HASH( env_tick ); HASH( rng ); HASH( noise_toggle ); HASH( env_first );
-  HASH( env_reverse ); HASH( env_counter ); HASH( change_count );
-  HASH( change_position ); HASH( next_tick ); HASH( previous );
+  for( int chip = 0; chip < AY_CHIPS; chip++ ) {
+    struct ay_chip *ay = &chips[chip];
+    HASH( ay->registers ); HASH( ay->tone_tick ); HASH( ay->tone_high );
+    HASH( ay->tone_period ); HASH( ay->noise_period ); HASH( ay->env_period );
+    HASH( ay->noise_tick ); HASH( ay->tone_cycles ); HASH( ay->env_cycles );
+    HASH( ay->env_internal_tick ); HASH( ay->env_tick ); HASH( ay->rng );
+    HASH( ay->noise_toggle ); HASH( ay->env_first ); HASH( ay->env_reverse );
+    HASH( ay->env_counter ); HASH( ay->change_count );
+    HASH( ay->change_position ); HASH( ay->next_tick ); HASH( ay->previous );
+  }
   HASH( unfiltered_dc_filter ); HASH( beeper_filter ); HASH( tv_filters );
   HASH( ula_filter ); HASH( audio_position ); HASH( frame_sample_count );
   HASH( ula_frame_count ); HASH( ula_published_count );
@@ -213,9 +217,12 @@ state( void )
     uint64_t tv_right = buffer_state( 0, tv_right_buf );
     HASH( left ); HASH( right ); HASH( ula ); HASH( tv_left ); HASH( tv_right );
   }
-  for( int channel = 0; channel < AY_CHANNELS; channel++ ) {
-    HASH( synths[channel]->impl.last_amp );
-    if( right_synths[channel] ) HASH( right_synths[channel]->impl.last_amp );
+  for( int chip = 0; chip < AY_CHIPS; chip++ ) {
+    for( int channel = 0; channel < AY_CHANNELS; channel++ ) {
+      HASH( chips[chip].synths[channel]->impl.last_amp );
+      if( chips[chip].right_synths[channel] )
+        HASH( chips[chip].right_synths[channel]->impl.last_amp );
+    }
   }
   HASH( ula_synth->impl.last_amp );
   HASH( left_sp0256->impl.last_amp );
@@ -288,14 +295,14 @@ sources_at( libspectrum_dword time )
   if( test_sources & 1 ) sound_ula( time, ( time / 97 + f ) & 1,
                                    ( time / 131 + f ) & 1 );
   if( test_sources & 2 ) {
-    sound_ay_write( 0, 17 + ( time + f ) % 29, time );
-    sound_ay_write( 1, 0, time );
-    sound_ay_write( 6, 7, time );
-    sound_ay_write( 7, 0x30, time );
-    sound_ay_write( 8, 12, time );
-    sound_ay_write( 9, 16, time );
-    sound_ay_write( 11, 3, time );
-    sound_ay_write( 13, ( f + time / 500 ) & 15, time );
+    sound_ay_write( 0, 0, 17 + ( time + f ) % 29, time );
+    sound_ay_write( 0, 1, 0, time );
+    sound_ay_write( 0, 6, 7, time );
+    sound_ay_write( 0, 7, 0x30, time );
+    sound_ay_write( 0, 8, 12, time );
+    sound_ay_write( 0, 9, 16, time );
+    sound_ay_write( 0, 11, 3, time );
+    sound_ay_write( 0, 13, ( f + time / 500 ) & 15, time );
   }
   if( test_sources & 8 ) {
     sound_specdrum_write( 0, ( time + f ) & 255 );
@@ -312,8 +319,11 @@ initialise( void )
   CHECK( sound_enabled && audio_position == 0 && !frame_sample_count );
   /* Existing AY lifecycle intentionally retains some oscillator state.
      Restore the same initial machine state for each independent comparison. */
-  rng = 1; noise_toggle = 0; env_first = 1; env_reverse = 0;
-  env_counter = AY_ENV_STEPS - 1;
+  for( int chip = 0; chip < AY_CHIPS; chip++ ) {
+    chips[chip].rng = 1; chips[chip].noise_toggle = 0;
+    chips[chip].env_first = 1; chips[chip].env_reverse = 0;
+    chips[chip].env_counter = AY_ENV_STEPS - 1;
+  }
   sound_ula( 0, 0, 0 );
   sound_ay_reset();
   if( test_sources & 4 ) {
@@ -463,7 +473,7 @@ scheduler_edge( libspectrum_dword at, int type GCC_UNUSED,
 {
   CHECK( audio_position <= at );
   sound_ula( at, edge_count & 1, !( edge_count & 1 ) );
-  sound_ay_write( 8, edge_count & 15, at );
+  sound_ay_write( 0, 8, edge_count & 15, at );
   edge_count++;
   /* Tape callbacks may schedule another edge already behind CPU progress. */
   if( at == 110 ) event_add( 120, scheduler_source );
