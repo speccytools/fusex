@@ -361,6 +361,8 @@ ay_engine_render( libspectrum_dword endpoint )
     return;
 
   ay_chip_render( &chips[0], endpoint );
+  if( periph_is_active( PERIPH_TYPE_TURBO_SOUND ) )
+    ay_chip_render( &chips[1], endpoint );
 }
 
 void

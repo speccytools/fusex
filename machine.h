@@ -77,7 +77,7 @@ typedef struct fuse_machine_info {
 						  from a port which isn't
 						  attached to anything */
 
-  ayinfo ay;		/* The AY-3-8912 chip */
+  ayinfo ay[ AY_CHIPS ];	/* The AY-3-8912 chips */
 
   specdrum_info specdrum; /* SpecDrum settings */
 

@@ -940,6 +940,171 @@ ay_reset_keeps_noise_lfsr_test( void )
   return r;
 }
 
+#define AY_REGISTER_PORT 0xfffd
+#define AY_DATA_PORT 0xbffd
+
+/* Selects a 128K with TurboSound on or off, reset so that chip 0 is
+   selected and both chips are clear. */
+static int
+turbo_sound_start( int active )
+{
+  if( machine_select( LIBSPECTRUM_MACHINE_128 ) ) return 1;
+  settings_current.turbo_sound = active;
+  periph_update();
+  if( periph_is_active( PERIPH_TYPE_TURBO_SOUND ) != active ) return 1;
+  return machine_reset( 0 );
+}
+
+static int
+turbo_sound_end( libspectrum_machine old_machine )
+{
+  settings_current.turbo_sound = 0;
+  periph_update();
+  return machine_select( old_machine );
+}
+
+static void
+ay_write( libspectrum_byte reg, libspectrum_byte value )
+{
+  writeport_internal( AY_REGISTER_PORT, reg );
+  writeport_internal( AY_DATA_PORT, value );
+}
+
+static int
+turbo_sound_chip_select_routes_writes_test( void )
+{
+  libspectrum_machine old_machine = machine_current->machine;
+
+  TEST_ASSERT( turbo_sound_start( 1 ) == 0 );
+
+  writeport_internal( AY_REGISTER_PORT, 0xfe );
+  ay_write( 0, 0x11 );
+  TEST_ASSERT( machine_current->ay[1].registers[0] == 0x11 );
+  TEST_ASSERT( machine_current->ay[0].registers[0] == 0 );
+
+  writeport_internal( AY_REGISTER_PORT, 0xff );
+  ay_write( 0, 0x22 );
+  TEST_ASSERT( machine_current->ay[0].registers[0] == 0x22 );
+  TEST_ASSERT( machine_current->ay[1].registers[0] == 0x11 );
+
+  return turbo_sound_end( old_machine );
+}
+
+static int
+turbo_sound_reads_follow_selected_chip_test( void )
+{
+  libspectrum_machine old_machine = machine_current->machine;
+
+  TEST_ASSERT( turbo_sound_start( 1 ) == 0 );
+
+  ay_write( 0, 0x22 );
+  writeport_internal( AY_REGISTER_PORT, 0xfe );
+  ay_write( 0, 0x11 );
+
+  TEST_ASSERT( readport_internal( AY_REGISTER_PORT ) == 0x11 );
+  writeport_internal( AY_REGISTER_PORT, 0xff );
+  TEST_ASSERT( readport_internal( AY_REGISTER_PORT ) == 0x22 );
+
+  return turbo_sound_end( old_machine );
+}
+
+static int
+turbo_sound_chip_select_keeps_latches_test( void )
+{
+  libspectrum_machine old_machine = machine_current->machine;
+
+  TEST_ASSERT( turbo_sound_start( 1 ) == 0 );
+
+  writeport_internal( AY_REGISTER_PORT, 5 );
+  writeport_internal( AY_REGISTER_PORT, 0xfe );
+  writeport_internal( AY_REGISTER_PORT, 3 );
+  writeport_internal( AY_REGISTER_PORT, 0xff );
+  writeport_internal( AY_REGISTER_PORT, 0xfe );
+  writeport_internal( AY_REGISTER_PORT, 0xff );
+
+  writeport_internal( AY_DATA_PORT, 0x33 );
+  TEST_ASSERT( machine_current->ay[0].registers[5] == 0x03 );
+  writeport_internal( AY_REGISTER_PORT, 0xfe );
+  writeport_internal( AY_DATA_PORT, 0x0a );
+  TEST_ASSERT( machine_current->ay[1].registers[3] == 0x0a );
+
+  return turbo_sound_end( old_machine );
+}
+
+static int
+turbo_sound_reset_selects_chip_0_test( void )
+{
+  libspectrum_machine old_machine = machine_current->machine;
+
+  TEST_ASSERT( turbo_sound_start( 1 ) == 0 );
+
+  writeport_internal( AY_REGISTER_PORT, 0xfe );
+  ay_write( 0, 0x11 );
+  TEST_ASSERT( machine_reset( 0 ) == 0 );
+  TEST_ASSERT( machine_current->ay[1].registers[0] == 0 );
+  ay_write( 0, 0x44 );
+  TEST_ASSERT( machine_current->ay[0].registers[0] == 0x44 );
+  TEST_ASSERT( machine_current->ay[1].registers[0] == 0 );
+
+  return turbo_sound_end( old_machine );
+}
+
+static int
+ay_ff_selects_r15_without_turbo_sound_test( void )
+{
+  libspectrum_machine old_machine = machine_current->machine;
+
+  TEST_ASSERT( turbo_sound_start( 0 ) == 0 );
+
+  ay_write( 0xff, 0x12 );
+  TEST_ASSERT( machine_current->ay[0].current_register == 15 );
+  TEST_ASSERT( machine_current->ay[0].registers[15] == 0x12 );
+
+  return turbo_sound_end( old_machine );
+}
+
+static int
+turbo_sound_psg_records_chip_0_test( void )
+{
+  libspectrum_machine old_machine = machine_current->machine;
+  char filename[] = "turbo-sound-psg-XXXXXX";
+  unsigned char contents[64];
+  size_t length, i;
+  int fd, found = 0;
+  FILE *file;
+
+  TEST_ASSERT( turbo_sound_start( 1 ) == 0 );
+
+  fd = mkstemp( filename );
+  TEST_ASSERT( fd >= 0 );
+  close( fd );
+  TEST_ASSERT( psg_start_recording( filename ) == 0 );
+
+  writeport_internal( AY_REGISTER_PORT, 0xfe );
+  ay_write( 0, 0x11 );
+  psg_frame();
+  writeport_internal( AY_REGISTER_PORT, 0xff );
+  ay_write( 0, 0x22 );
+  TEST_ASSERT( psg_stop_recording() == 0 );
+
+  file = fopen( filename, "rb" );
+  TEST_ASSERT( file );
+  length = fread( contents, 1, sizeof( contents ), file );
+  fclose( file );
+  unlink( filename );
+
+  /* The 16-byte header, then frame markers and register-value pairs. */
+  TEST_ASSERT( length > 16 );
+  for( i = 16; i < length; i++ ) {
+    TEST_ASSERT( contents[i] != 0x11 );
+    if( i + 1 < length && contents[i] == 0 && contents[i + 1] == 0x22 )
+      found = 1;
+  }
+  TEST_ASSERT( found );
+
+  return turbo_sound_end( old_machine );
+}
+
 /* Bounded observer-cost comparison, not an end-to-end FPS benchmark. The
    disabled leg still includes the new cheap guards, so does not measure their
    cost against the historical binary. Both legs execute identical memory
@@ -5569,6 +5734,12 @@ unittests_run( void )
   r += ay_render_grid_continuity_test();
   r += ay_tail_write_survives_frame_boundary_test();
   r += ay_reset_keeps_noise_lfsr_test();
+  r += turbo_sound_chip_select_routes_writes_test();
+  r += turbo_sound_reads_follow_selected_chip_test();
+  r += turbo_sound_chip_select_keeps_latches_test();
+  r += turbo_sound_reset_selects_chip_0_test();
+  r += ay_ff_selects_r15_without_turbo_sound_test();
+  r += turbo_sound_psg_records_chip_0_test();
   r += floating_bus_merge_test();
   r += retained_bus_test();
   r += floatingbus_differential_unittest();
