@@ -135,6 +135,13 @@ unittests_blippreviewtest_LDADD = -lm
 check-blip-preview: unittests/blippreviewtest
 	$(top_builddir)/unittests/blippreviewtest
 
+noinst_PROGRAMS += unittests/ayenginetest
+unittests_ayenginetest_SOURCES = unittests/ayenginetest.c sound/blipbuffer.c
+unittests_ayenginetest_CPPFLAGS = $(AM_CPPFLAGS)
+unittests_ayenginetest_LDADD = $(LIBSPECTRUM_LIBS) $(GLIB_LIBS) -lm
+check-ay-engine: unittests/ayenginetest
+	$(top_builddir)/unittests/ayenginetest
+
 noinst_PROGRAMS += unittests/soundpartitiontest
 unittests_soundpartitiontest_SOURCES = unittests/soundpartitiontest.c \
         utils_string.c \
@@ -189,6 +196,7 @@ check-silence-noise: unittests/silencenoisetest
 	$(top_builddir)/unittests/silencenoisetest
 
 AUDIO_CHECK_TARGETS = check-silence-noise check-sfifo check-pcm-fifo check-blip-preview \
+                     check-ay-engine \
                      check-sound-renderer check-audio-pacing check-alsa-pacing
 
 if HAVE_ALSA_AUDIO

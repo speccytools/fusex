@@ -2055,6 +2055,16 @@ option. See the
 section for more details.
 .RE
 .PP
+.B \-\-turbo\-sound
+.RS
+Emulate a NedoPC TurboSound interface, which adds a second AY\ chip. Writing
+#FF to the AY register port selects the first chip, which a reset selects,
+and #FE selects the second. The two chips are mixed into one output. Snapshots
+and PSG recordings hold the first chip only. TurboSound adds a chip to the
+machine's AY, so on the 16k, 48k and TC2048 machines it needs the Fuller or
+Melodik interface. It is not available for the TC2068 and TS2068 machines.
+.RE
+.PP
 .B \-\-ulaplus
 .RS
 Emulate the ULA+ palette extension, which replaces the 16 colors of the

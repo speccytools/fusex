@@ -379,7 +379,7 @@ static DebuggerController *singleton = nil;
   if( capabilities & LIBSPECTRUM_MACHINE_CAPABILITY_AY ) {
     [AYText setStringValue:
                     [NSString stringWithFormat:format_8_bit,
-                              machine_current->ay.current_register]];
+                              machine_current->ay[0].current_register]];
   } else {
     [AYText setStringValue:@"NA"];
   }

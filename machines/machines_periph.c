@@ -217,6 +217,7 @@ machines_periph_48( void )
   base_peripherals_48_128();
   periph_set_present( PERIPH_TYPE_FULLER, PERIPH_PRESENT_OPTIONAL );
   periph_set_present( PERIPH_TYPE_MELODIK, PERIPH_PRESENT_OPTIONAL );
+  periph_set_present( PERIPH_TYPE_TURBO_SOUND, PERIPH_PRESENT_OPTIONAL );
   periph_set_present( PERIPH_TYPE_MULTIFACE_1, PERIPH_PRESENT_OPTIONAL );
   periph_set_present( PERIPH_TYPE_TTX2000S, PERIPH_PRESENT_OPTIONAL );
   periph_set_present( PERIPH_TYPE_ZXPRINTER, PERIPH_PRESENT_OPTIONAL );
@@ -231,6 +232,7 @@ machines_periph_128( void )
   base_peripherals_48_128();
   periph_set_present( PERIPH_TYPE_AY, PERIPH_PRESENT_ALWAYS );
   periph_set_present( PERIPH_TYPE_128_MEMORY, PERIPH_PRESENT_ALWAYS );
+  periph_set_present( PERIPH_TYPE_TURBO_SOUND, PERIPH_PRESENT_OPTIONAL );
 }
 
 /* The set of peripherals available on the +3 and similar machines */
@@ -239,6 +241,7 @@ machines_periph_plus3( void )
 {
   base_peripherals();
   periph_set_present( PERIPH_TYPE_AY_PLUS3, PERIPH_PRESENT_ALWAYS );
+  periph_set_present( PERIPH_TYPE_TURBO_SOUND, PERIPH_PRESENT_OPTIONAL );
   periph_set_present( PERIPH_TYPE_MULTIFACE_3, PERIPH_PRESENT_OPTIONAL );
   periph_set_present( PERIPH_TYPE_PARALLEL_PRINTER, PERIPH_PRESENT_ALWAYS );
   periph_set_present( PERIPH_TYPE_PLUS3_MEMORY, PERIPH_PRESENT_ALWAYS );
@@ -280,6 +283,7 @@ machines_periph_pentagon( void )
 
   /* AY available */
   periph_set_present( PERIPH_TYPE_AY, PERIPH_PRESENT_ALWAYS );
+  periph_set_present( PERIPH_TYPE_TURBO_SOUND, PERIPH_PRESENT_OPTIONAL );
 
   /* ULA uses full decoding */
   periph_set_present( PERIPH_TYPE_ULA, PERIPH_PRESENT_NEVER );

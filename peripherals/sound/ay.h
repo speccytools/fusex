@@ -28,6 +28,7 @@
 #include "libspectrum.h"
 
 #define AY_REGISTERS 16
+#define AY_CHIPS 2
 
 typedef struct ayinfo {
   int current_register;

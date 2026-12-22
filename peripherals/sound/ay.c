@@ -34,6 +34,7 @@
 #include "periph.h"
 #include "peripherals/printer.h"
 #include "psg.h"
+#include "settings.h"
 #include "sound.h"
 
 /* Unused bits in the AY registers are silently zeroed out; these masks
@@ -106,6 +107,17 @@ static periph_port_t ay_ports_timex[] = {
   { 0, 0, NULL, NULL }
 };
 
+static const periph_t turbo_sound_periph = {
+  /* .option = */ &settings_current.turbo_sound,
+  /* .ports = */ NULL,
+  /* .hard_reset = */ 1,
+  /* .activate = */ NULL,
+};
+
+/* The chip that the AY ports address. Only a chip select while TurboSound
+   is active changes it from chip 0. */
+static int selected_chip;
+
 static periph_t ay_periph_timex = {
   /* .option = */ NULL,
   /* .ports = */ ay_ports_timex,
@@ -125,6 +137,7 @@ ay_init( void *context )
   periph_register( PERIPH_TYPE_AY_PLUS3, &ay_periph_plus3 );
   periph_register( PERIPH_TYPE_AY_FULL_DECODE, &ay_periph_full_decode );
   periph_register( PERIPH_TYPE_AY_TIMEX, &ay_periph_timex );
+  periph_register( PERIPH_TYPE_TURBO_SOUND, &turbo_sound_periph );
   
   debugger_system_variable_register(
     debugger_type_string, current_register_detail_string, get_current_register,
@@ -147,10 +160,15 @@ ay_register_startup( void )
 static void
 ay_reset( int hard_reset GCC_UNUSED )
 {
-  ayinfo *ay = &machine_current->ay;
+  int chip;
 
-  ay->current_register = 0;
-  memset( ay->registers, 0, sizeof( ay->registers ) );
+  for( chip = 0; chip < AY_CHIPS; chip++ ) {
+    ayinfo *ay = &machine_current->ay[ chip ];
+
+    ay->current_register = 0;
+    memset( ay->registers, 0, sizeof( ay->registers ) );
+  }
+  selected_chip = 0;
 }
 
 /* What happens when the AY register port (traditionally 0xfffd on the 128K
@@ -158,12 +176,13 @@ ay_reset( int hard_reset GCC_UNUSED )
 libspectrum_byte
 ay_registerport_read( libspectrum_word port GCC_UNUSED, libspectrum_byte *attached )
 {
+  ayinfo *ay = &machine_current->ay[ selected_chip ];
   int current;
   const libspectrum_byte port_input = 0xbf; /* always allow serial output */
 
   *attached = 0xff;
 
-  current = machine_current->ay.current_register;
+  current = ay->current_register;
 
   /* The AY I/O ports return input directly from the port when in
      input mode; but in output mode, they return an AND between the
@@ -171,26 +190,31 @@ ay_registerport_read( libspectrum_word port GCC_UNUSED, libspectrum_byte *attach
      reading R14... */
 
   if( current == 14 ) {
-    if(machine_current->ay.registers[7] & 0x40)
-      return (port_input & machine_current->ay.registers[14]);
+    if(ay->registers[7] & 0x40)
+      return (port_input & ay->registers[14]);
     else
       return port_input;
   }
 
   /* R15 is simpler to do, as the 8912 lacks the second I/O port, and
      the input-mode input is always 0xff */
-  if( current == 15 && !( machine_current->ay.registers[7] & 0x80 ) )
+  if( current == 15 && !( ay->registers[7] & 0x80 ) )
     return 0xff;
 
   /* Otherwise return register value, appropriately masked */
-  return machine_current->ay.registers[ current ] & mask[ current ];
+  return ay->registers[ current ] & mask[ current ];
 }
 
-/* And when it's written to */
+/* And when it's written to. With TurboSound active, #F8-#FF selects a chip
+   by bit 0: #FF selects chip 0 and #FE chip 1. */
 void
 ay_registerport_write( libspectrum_word port GCC_UNUSED, libspectrum_byte b )
 {
-  set_current_register( b );
+  if( periph_is_active( PERIPH_TYPE_TURBO_SOUND ) && ( b & 0xf8 ) == 0xf8 ) {
+    selected_chip = !( b & 1 );
+    return;
+  }
+  machine_current->ay[ selected_chip ].current_register = b & 0x0f;
 }
 
 /* What happens when the AY data port (traditionally 0xbffd on the 128K
@@ -199,12 +223,16 @@ ay_registerport_write( libspectrum_word port GCC_UNUSED, libspectrum_byte b )
 void
 ay_dataport_write( libspectrum_word port GCC_UNUSED, libspectrum_byte b )
 {
+  ayinfo *ay = &machine_current->ay[ selected_chip ];
   int current;
 
-  current = machine_current->ay.current_register;
+  current = ay->current_register;
 
-  machine_current->ay.registers[ current ] = b & mask[ current ];
-  sound_ay_write( current, b, tstates );
+  ay->registers[ current ] = b & mask[ current ];
+  sound_ay_write( selected_chip, current, b, tstates );
+
+  /* PSG files hold one chip, and only chip 0's I/O port is wired. */
+  if( selected_chip ) return;
   if( psg_recording ) psg_write_register( current, b );
 
   if( current == 14 ) printer_serial_write( b );
@@ -215,13 +243,12 @@ ay_state_from_snapshot( libspectrum_snap *snap )
 {
   size_t i;
 
-  ay_registerport_write( 0xfffd,
-                         libspectrum_snap_out_ay_registerport( snap ) );
+  set_current_register( libspectrum_snap_out_ay_registerport( snap ) );
 
   for( i = 0; i < AY_REGISTERS; i++ ) {
-    machine_current->ay.registers[i] =
+    machine_current->ay[0].registers[i] =
       libspectrum_snap_ay_registers( snap, i );
-    sound_ay_write( i, machine_current->ay.registers[i], 0 );
+    sound_ay_write( 0, i, machine_current->ay[0].registers[i], 0 );
   }
 }
 
@@ -239,22 +266,22 @@ ay_to_snapshot( libspectrum_snap *snap )
   size_t i;
 
   libspectrum_snap_set_out_ay_registerport(
-    snap, machine_current->ay.current_register
+    snap, machine_current->ay[0].current_register
   );
 
   for( i = 0; i < AY_REGISTERS; i++ )
     libspectrum_snap_set_ay_registers( snap, i,
-				       machine_current->ay.registers[i] );
+				       machine_current->ay[0].registers[i] );
 }
 
 static libspectrum_dword
 get_current_register( void )
 {
-  return machine_current->ay.current_register;
+  return machine_current->ay[0].current_register;
 }
 
 static void
 set_current_register( libspectrum_dword value )
 {
-  machine_current->ay.current_register = (value & 0x0f);
+  machine_current->ay[0].current_register = (value & 0x0f);
 }

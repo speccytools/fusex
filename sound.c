@@ -301,10 +301,10 @@ sound_register_startup( void )
 }
 
 void
-sound_ay_write( int reg, int val, libspectrum_dword now )
+sound_ay_write( int chip, int reg, int val, libspectrum_dword now )
 {
   sound_interval_time( now );
-  ay_engine_write( reg, val, now );
+  ay_engine_write( chip, reg, val, now );
 }
 
 void

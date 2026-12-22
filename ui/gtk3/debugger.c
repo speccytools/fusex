@@ -875,7 +875,7 @@ ui_debugger_update( void )
     sprintf( format_string, "\n    AY %s", format_8_bit() );
     length = strlen( buffer );
     snprintf( &buffer[length], 1024-length, format_string,
-	      machine_current->ay.current_register );
+	      machine_current->ay[0].current_register );
   }
 
   if( capabilities & LIBSPECTRUM_MACHINE_CAPABILITY_128_MEMORY ) {

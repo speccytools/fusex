@@ -121,6 +121,7 @@ OPTION | DESCRIPTION
 *Melodik* | If this option is selected, Fuse will emulate a Melodik AY sound interface. These interfaces and many similar ones were produced to make the 48K Spectrum compatible with the same AY music as the 128K Spectrum. This emulation is only  available  for  the  16k,  48k  and  TC2048 machines.
 *SpecDrum* | If this option is selected, Fuse will emulate a Cheetah SpecDrum sound interface.  See the [World of Spectrum Infoseek web page](http://www.worldofspectrum.org/infoseekid.cgi?id=1000062) for manuals, software and more. This emulation is only available for the 48k, 128k and TC2048 machines.
 *Covox* | If this option is selected, Fuse will emulate a Covox digital sound interface. This emulation is only available for the Pentagon, Pentagon 512k, Pentagon 1024k and Scorpion machines. The Pentagon variants use port 0xfb and the Scorpion version uses port 0xdd.
+*TurboSound* | If this option is selected, Fuse will emulate a NedoPC TurboSound interface, which adds a second AY chip. Writing #FF to the AY register port selects the first chip, which a reset selects, and #FE selects the second. The two chips are mixed into one output. Snapshots and PSG recordings hold the first chip only. This option works with any of the options above. On the 16k, 48k and TC2048 machines, it needs Fuller or Melodik to provide the AY. This emulation is not available for the TC2068 and TS2068 machines.
 
 <br>
 ### Romantic Robot Multiface options

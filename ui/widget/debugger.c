@@ -325,7 +325,7 @@ static void display_registers( void )
 
   if( capabilities & LIBSPECTRUM_MACHINE_CAPABILITY_AY )
     show_register1( LC(29), LR(4), "AY",
-		    machine_current->ay.current_register );
+		    machine_current->ay[0].current_register );
 
   if( capabilities & LIBSPECTRUM_MACHINE_CAPABILITY_128_MEMORY )
     show_register1( LC(6), LR(5), "128Mem",
