@@ -42,6 +42,7 @@ int
 xxxmmc_init( xxxmmc_t **mmc, char **file_setting,
              ui_menu_item eject_menu_item );
 void xxxmmc_reset( xxxmmc_t *mmc );
+void xxxmmc_deselect( xxxmmc_t *mmc );
 void xxxmmc_free( xxxmmc_t *mmc );
 
 int xxxmmc_backing_attached( xxxmmc_t *mmc );

@@ -44,6 +44,43 @@
 #define OK FUSE_HOST_OPERATION_OK
 #define ERROR FUSE_HOST_OPERATION_MEDIA_ERROR
 
+static libspectrum_byte
+mmc_command( xxxmmc_t *mmc, libspectrum_byte command, libspectrum_dword argument )
+{
+  libspectrum_byte attached;
+
+  xxxmmc_mmc_write( mmc, 0x40 | command );
+  for( int shift = 24; shift >= 0; shift -= 8 )
+    xxxmmc_mmc_write( mmc, argument >> shift );
+  xxxmmc_mmc_write( mmc, 0x01 );
+
+  return xxxmmc_mmc_read( mmc, &attached );
+}
+
+static void
+check_mmc_deselect( xxxmmc_t *mmc )
+{
+  xxxmmc_card_select( mmc, MMC_CARD_1, 1 );
+  assert( mmc_command( mmc, 8, 0x1aa ) == 0x01 );
+  assert( mmc_command( mmc, 55, 0 ) == 0x01 );
+  assert( mmc_command( mmc, 41, 0x40000000 ) == 0x00 );
+
+  /* Deselecting discards an incomplete block and keeps the card initialized. */
+  assert( mmc_command( mmc, 24, 0 ) == 0x00 );
+  xxxmmc_mmc_write( mmc, 0xfe );
+  for( int i = 0; i < 511; i++ ) xxxmmc_mmc_write( mmc, 0xa5 );
+  xxxmmc_deselect( mmc );
+  assert( mmc_command( mmc, 17, 0 ) == 0xff );
+  xxxmmc_card_select( mmc, MMC_CARD_1, 1 );
+  assert( mmc_command( mmc, 17, 0 ) == 0x00 );
+  assert( !xxxmmc_has_dirty_media( mmc ) );
+
+  /* After a reset the card is idle and rejects reads. */
+  xxxmmc_reset( mmc );
+  xxxmmc_card_select( mmc, MMC_CARD_1, 1 );
+  assert( mmc_command( mmc, 17, 0 ) == 0x05 );
+}
+
 static void
 probing_read( void )
 {
@@ -374,6 +411,7 @@ filesystem_tests( void )
         assert( xxxmmc_mmc_read( mmc, &attached ) == 0x01 );
         assert( attached == 0xff );
       }
+      check_mmc_deselect( mmc );
       assert( !xxxmmc_eject_authorized( mmc, &setting, 0 ) );
       xxxmmc_free( mmc );
       assert( filesystem.opens == filesystem.closes );
