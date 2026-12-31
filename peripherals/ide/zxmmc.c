@@ -126,7 +126,10 @@ zxmmc_register_startup( void )
 static void
 zxmmc_reset( int hard_reset )
 {
-  xxxmmc_reset( mmc_state );
+  if( hard_reset )
+    xxxmmc_reset( mmc_state );
+  else
+    xxxmmc_deselect( mmc_state );
 }
 
 int

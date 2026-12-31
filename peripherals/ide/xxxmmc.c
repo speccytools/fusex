@@ -134,6 +134,13 @@ xxxmmc_reset( xxxmmc_t *mmc )
   mmc->current_card = NULL;
 }
 
+void
+xxxmmc_deselect( xxxmmc_t *mmc )
+{
+  libspectrum_mmc_deselect( mmc->card );
+  mmc->current_card = NULL;
+}
+
 /* Media menu actions */
 
 static int
